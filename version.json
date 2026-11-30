@@ -1,13 +1,13 @@
 {
- "version": 2,
- "folder": "v2",
+ "version": 3,
+ "folder": "v3",
  "needs": 1,
- "notes": "New versions are only installed when you press Install.",
+ "notes": "New versions are only installed when you press Install. Fixes version 2, which did not start.",
  "date": "2026-11-30",
  "files": {
   "code.py": [
-   162547,
-   "631b2b2c1c431a066e038e67797a800a062a338076316e4848f74e1abc8e15a4"
+   162903,
+   "268b0f72c7eb671ce5b81fe0da281b6a315dc37b71f2bf8a3de10f941c96fd00"
   ],
   "updater.py": [
    11339,
@@ -42,5 +42,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "ec65aafc66ae7d90dc13a47b9ae4caadda9200c876417a91fbc9b87095a56f9e"
+ "sig": "70a98a06046e18e98dbc4b63684fa3c34ba94f6cbefdd894ce7bf8222967aa50"
 }
