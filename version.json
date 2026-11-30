@@ -1,13 +1,13 @@
 {
- "version": 1,
- "folder": "v1",
+ "version": 2,
+ "folder": "v2",
  "needs": 1,
- "notes": "First release: the program as it is today, now able to update itself.",
+ "notes": "New versions are only installed when you press Install.",
  "date": "2026-11-30",
  "files": {
   "code.py": [
-   162949,
-   "8edf60173545a9ac0a074f51a40f9ac9ce73f532c6147a41eb5bd647f94610f4"
+   162547,
+   "631b2b2c1c431a066e038e67797a800a062a338076316e4848f74e1abc8e15a4"
   ],
   "updater.py": [
    11339,
@@ -26,8 +26,8 @@
    "d4ff47fcca36a38f7f69d0a5e6a2d45d21391c7ec36b5266c3de346b3490d2eb"
   ],
   "www/page.js": [
-   20560,
-   "f36fa667c522b961782f8c8b6e12c2035b546cc29ce625ff9091e85dfab9c391"
+   20329,
+   "8022b9602adfcc89d35a04d2f1859f7dd49458c1a584881c005f42e079222c87"
   ],
   "www/page.css": [
    6438,
@@ -42,5 +42,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "de0a33393c41aa1ce44a910d2aec8c07e0d30eff4d3e05a0eaa418439297c0a9"
+ "sig": "ec65aafc66ae7d90dc13a47b9ae4caadda9200c876417a91fbc9b87095a56f9e"
 }
