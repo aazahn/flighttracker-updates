@@ -1,0 +1,46 @@
+{
+ "version": 1,
+ "folder": "v1",
+ "needs": 1,
+ "notes": "First release: the program as it is today, now able to update itself.",
+ "date": "2026-11-30",
+ "files": {
+  "code.py": [
+   162949,
+   "8edf60173545a9ac0a074f51a40f9ac9ce73f532c6147a41eb5bd647f94610f4"
+  ],
+  "updater.py": [
+   11339,
+   "8016655f8950bf8bc8bd6d17a724e16062823ef2308cb272097bdd686cc4d9e3"
+  ],
+  "layout_airport.py": [
+   6482,
+   "f8e8486e50d6f452e6d73dcc8dc1f49b0765d1b4f4a7ab3ac624bc665c0c2906"
+  ],
+  "layout_motion.py": [
+   8457,
+   "e88c1fd56c5d9eca95ee203f22ff4a4b3b9f1fc6d4ea5f3a54d1f054b6590ea9"
+  ],
+  "layout_radar.py": [
+   5106,
+   "d4ff47fcca36a38f7f69d0a5e6a2d45d21391c7ec36b5266c3de346b3490d2eb"
+  ],
+  "www/page.js": [
+   20560,
+   "f36fa667c522b961782f8c8b6e12c2035b546cc29ce625ff9091e85dfab9c391"
+  ],
+  "www/page.css": [
+   6438,
+   "f650baf662438649cad9373f31dc3e68a90d026ff59215b22f535be9e41a5fc8"
+  ],
+  "fonts/tiny3x5.bdf": [
+   10136,
+   "5f8c3ec23eb53b337d77dd4ef206c0739d955045d1f1767670f82d248c16205a"
+  ],
+  "fonts/big5x7.bdf": [
+   4076,
+   "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
+  ]
+ },
+ "sig": "de0a33393c41aa1ce44a910d2aec8c07e0d30eff4d3e05a0eaa418439297c0a9"
+}
