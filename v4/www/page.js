@@ -436,7 +436,6 @@
     $("ub").hidden = !s.act || !!uwait;
     $("ub").value = s.act;
     $("ub").textContent = s.label;
-    if (!uwait && ucheck === null) $("ua").checked = !!s.auto;
     if (ucheck !== null && sky.seq !== ucheck) { ucheck = null; say("", "hint", "us"); }
     if (!uwait) return;
     if (s.v !== uwait.v) {
@@ -466,10 +465,6 @@
         uwait = ucheck = null;
         say(NO_ANSWER, "err", "us");
       });
-    };
-    $("ua").onchange = function () {
-      ucheck = sky ? sky.seq : null;
-      toDisplay("up=" + (this.checked ? 1 : 0)).catch(function () { ucheck = null; });
     };
     setInterval(function () {
       if (ucheck !== null) return load();

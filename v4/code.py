@@ -233,13 +233,13 @@ AIRSPEED = airspeed_choice()
 # this display's key: a release is only accepted if it was signed with the
 # same key, which is in settings.toml here and on the computer that makes the
 # releases, and nowhere else. Without a key the display never updates itself.
-# AUTO_UPDATE: install a new version as soon as it is found, without waiting
-# for "Install" on the page.
+# Nothing is ever installed by itself: the display looks for a new version
+# once a day so that its page can say there is one, and installs it only
+# when "Install" is pressed there.
 UPDATE_URL = os.getenv("UPDATE_URL") or (
     "https://raw.githubusercontent.com/aazahn/flighttracker-updates/main"
 )
 UPDATE_KEY = os.getenv("UPDATE_KEY") or ""
-AUTO_UPDATE = setting_choice("up", "AUTO_UPDATE", (0, 1), 0) == 1
 SOFTWARE = updater.installed()["version"]  # the version running; 0 if never released
 
 CLIENT_ID = os.getenv("OPENSKY_CLIENT_ID")
@@ -339,7 +339,8 @@ HEAD_COLOUR, TEXT_COLOUR, FIGURE_COLOUR = [dict(TEXT_COLOURS)[n] for n in COLOUR
 # A hardware timer in the chip. Once started it has to be "fed" regularly. If
 # the program ever hangs and stops feeding it, the chip resets itself after
 # WATCHDOG_SECONDS, just as if it had been unplugged and plugged back in.
-# It is started in the main section at the bottom of this file. Stopping the
+# It is started in the main section at the bottom of this file (or, for a
+# version that has just been installed, already by the starter, code.txt). Stopping the
 # program with Ctrl-C on the serial console switches it off again, so the
 # board can sit at the REPL (for copying files) without being reset.
 WATCHDOG_SECONDS = 120
@@ -2020,7 +2021,7 @@ UPDATE_RETRY = 3600  # seconds before another look when one failed
 # checked: when that was, as a time.monotonic() value
 # due: when to look next (the first look is two minutes after starting)
 # note: what went wrong last, in words for the page
-# wanted: True when the page (or AUTO_UPDATE) has asked for the install
+# wanted: True when "Install" on the page has asked for the install
 update = {"latest": None, "checked": None, "due": 120, "note": "", "wanted": False}
 on_trial = updater.on_trial()  # this run is a new version's trial (see updater.py)
 
@@ -2112,7 +2113,7 @@ def software_state():
     to try a version that failed once more, or "" for no button)."""
     found, failed = update_new(), updater.gave_up()
     out = {"v": SOFTWARE, "notes": "", "act": "check", "label": "Check for updates",
-           "auto": AUTO_UPDATE, "busy": update["wanted"]}  # fmt: skip
+           "busy": update["wanted"]}  # fmt: skip
     blocked = update_blocked()
     if update["wanted"] and found:
         text = "Installing version {}.".format(found["version"])
@@ -3010,11 +3011,9 @@ def software_form():
         '<button type="submit" name="update" id="ub" value="{}"{}>{}</button>'.format(
             now["act"], "" if now["act"] else " hidden", esc(now["label"])
         ),
-        '<label class="plain opt"><input type="checkbox" id="ua"{}>'
-        "Install new versions without asking</label>"
-        '<p class="hint" id="us" aria-live="polite"></p></form></details>'.format(
-            " checked" if now["auto"] else ""
-        ),
+        '<p class="hint">The display looks for a new version once a day. Nothing is'
+        " installed until you press Install.</p>"
+        '<p class="hint" id="us" aria-live="polite"></p></form></details>',
     ]
     return "".join(out)
 
@@ -3747,7 +3746,7 @@ def try_join(values):
         values["lat"], values["lon"] = place[0], place[1]
 
     # chosen with the UP button or on the page; False and 0 are choices too
-    for key in ("view", "airport", "cycle", "auto", "sf", "sp", "c1", "c2", "c3", "tz", "as", "up"):
+    for key in ("view", "airport", "cycle", "auto", "sf", "sp", "c1", "c2", "c3", "tz", "as"):
         if saved.get(key) is not None:
             values[key] = saved[key]
     store_saved(values)
@@ -3831,7 +3830,6 @@ def save_choices():
     saved["sp"] = STEP_PLANE
     saved["tz"] = TIME_ZONE
     saved["as"] = AIRSPEED
-    saved["up"] = AUTO_UPDATE
     if len(json.dumps(saved)) > 900:  # load_saved() refuses more than 1000
         print("choices not saved: no room")
         return False
@@ -3870,10 +3868,8 @@ def apply_display(fields):
     track_flights(): restarting here, just after a poll, would make the
     first poll after the restart come too soon after it."""
     global AIRPORT, airport_poll, CYCLE, AUTO_MINUTES, STEP_FLAG, STEP_PLANE
-    global view_since, restart_wanted, poll_wanted, TIME_ZONE, clock_due, AIRSPEED, AUTO_UPDATE
+    global view_since, restart_wanted, poll_wanted, TIME_ZONE, clock_due, AIRSPEED
     web["note"] = ""
-    if fields.get("up") in ("0", "1"):
-        AUTO_UPDATE = fields["up"] == "1"
     step = fields.get("update")
     if step == "check":
         update_check(force=True)
@@ -4020,7 +4016,9 @@ def wait_showing(seconds, asked):
 def track_flights():
     """Normal operation: find the aircraft in range, show them, wait, repeat."""
     global poll_wanted, view, view_since, on_trial
-    show("FLIGHT TRACKER", "STARTING", "WIFI...")
+    # The first screen names the version: after an update it shows at a
+    # glance that the new one is running.
+    show("FLIGHT TRACKER", "VERSION {}".format(SOFTWARE) if SOFTWARE else "STARTING", "WIFI...")
     asked = None  # when OpenSky was last asked for aircraft
     failures = 0  # downloads that failed in a row
     join_failures = 0  # attempts to join the Wi-Fi that failed in a row
@@ -4072,11 +4070,7 @@ def track_flights():
             view, view_since = auto, now
             print("view (by itself):", VIEW_NAMES[view])
 
-        update_check()  # once a day: is there a newer version?
-        if AUTO_UPDATE and update_new() and not update_blocked():
-            if updater.gave_up() != update_new()["version"]:  # not one that failed here
-                update["wanted"] = True
-                continue
+        update_check()  # once a day: is there a newer version? (Only looks.)
 
         poll_wanted = False
         if view in AIRPORT_VIEWS and AIRPORT is None:
@@ -4164,8 +4158,12 @@ def track_flights():
 
 # --------------------------------------------------------------------- main
 print("last restart was caused by:", str(microcontroller.cpu.reset_reason).split(".")[-1])
-microcontroller.watchdog.timeout = WATCHDOG_SECONDS
-microcontroller.watchdog.mode = WatchDogMode.RESET
+if microcontroller.watchdog.mode is None:
+    # Not when it is already running: the starter (code.txt) starts it for a
+    # newly installed version, and setting a running one up again is an
+    # error on this chip ("Invalid argument"), which stopped version 2.
+    microcontroller.watchdog.timeout = WATCHDOG_SECONDS
+    microcontroller.watchdog.mode = WatchDogMode.RESET
 feed()
 try:
     # The radio keeps its state when the program restarts (supervisor.reload),
