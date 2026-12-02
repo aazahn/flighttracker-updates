@@ -14,7 +14,7 @@
 
   var NS = "http://www.w3.org/2000/svg";
   var TILES = "https://tile.openstreetmap.org/";
-  var VIEWS = { flag: "Flag view", radar: "Radar view", plane: "Plane view", airport: "Airport view", cities: "Cities view" };
+  var VIEWS = { flag: "Flag view", radar: "Radar view", plane: "Plane view", airport: "Airport view", cities: "Cities view", trip: "Trip view" };
   var POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
   // an aircraft seen from above, nose up, about 18 px long
   var SHAPE = "M0-9L1.6-6V-2L9 3V5L1.6 2.5V6.5L4 8.5V9.5L0 8.5L-4 9.5V8.5L-1.6 6.5V2.5L-9 5V3L-1.6-2V-6Z";
@@ -224,7 +224,9 @@
   function status() {
     if (!sky) return;
     var old = age(), text;
-    if (there() && !sky.airport) text = "no airport chosen yet";
+    if (sky.view === "trip") {
+      text = sky.trips.length ? "following " + sky.trips.length + (sky.trips.length > 1 ? " travelers" : " traveler") : "no flights to follow yet";
+    } else if (there() && !sky.airport) text = "no airport chosen yet";
     else if (old == null) text = "waiting for the first positions";
     else {
       text = sky.planes.length + " aircraft within " + +sky.km.toFixed(1) + " km of " +
@@ -264,7 +266,7 @@
     if (document.hidden) return;
     fetch("/sky.json", { cache: "no-store" })
       .then(function (r) { return r.json(); })
-      .then(function (d) { sky = d; got = Date.now(); misses = 0; sync(); show(); watch(); software(); })
+      .then(function (d) { sky = d; got = Date.now(); misses = 0; sync(); show(); watch(); software(); tripList(); })
       .catch(function () { misses++; status(); });
   }
 
@@ -307,6 +309,7 @@
       if ($("sf") && sky.sf) $("sf").value = sky.sf;
       if ($("sp") && sky.sp) $("sp").value = sky.sp;
       if ($("sd") && sky.as != null) $("sd").value = sky.as ? "1" : "0";
+      if ($("pg")) ticks().forEach(function (b) { b.checked = sky.pg & b.value; });
       if (tz && sky.tz != null) { zone(sky.tz, sky.tz); tz.value = sky.tz; }
       return;
     }
@@ -353,19 +356,22 @@
     });
   }
 
+  function ticks() { return [].slice.call($("pg").elements); } // value: its bit
+
   // The choices under the views, always sent as an explicit value (cycle=0
-  // or 1, auto=minutes, sf and sp=seconds, as=0 or 1 for airspeed), so the display never has to
+  // or 1, auto=minutes, sf and sp=seconds, as=0 or 1 for airspeed, pg=ticked bits), so the display never has to
   // guess what a missing field means.
   function choices() {
     var out = "&cycle=" + ($("cy") && $("cy").checked ? 1 : 0);
     ["au", "sf", "sp", "sd"].forEach(function (id) { if ($(id)) out += "&" + $(id).name + "=" + $(id).value; });
+    if ($("pg")) out += "&pg=" + ticks().reduce(function (n, b) { return b.checked ? n + +b.value : n; }, 0);
     return out;
   }
 
   if (form && !window.DEMO) {
     form.addEventListener("change", function (e) {
       if (e.target.name === "view") send("view=" + e.target.value, "Changing the view…");
-      else if (/^(cy|au|sf|sp|sd)$/.test(e.target.id)) send(choices().slice(1), "One moment…");
+      else if (/^(cy|au|sf|sp|sd)$/.test(e.target.id) || e.target.closest("#pg")) send(choices().slice(1), "One moment…");
       else if (e.target === tz) send("tz=" + encodeURIComponent(tz.value), "Setting the clock…");
     });
     form.addEventListener("submit", function (e) {
@@ -473,6 +479,56 @@
       uwait = null;
       say(SLOW, "err", "us");
     }, 3000);
+  }
+
+  // ---- trips: how each traveler is getting on, and the box to enter them.
+  // A link can bring the flights with it (?trips=AARON:AA1387+AA302;MOM:DL7,
+  // as trip-link.html makes): they are put in the box, for one press to follow.
+  var tf = $("tf"), tcheck = null;
+
+  function tripList() {
+    var box = $("tl");
+    if (!box || !sky.trips) return;
+    box.textContent = "";
+    sky.trips.forEach(function (t) {
+      var p = document.createElement("p");
+      p.textContent = t.text;
+      box.appendChild(p);
+    });
+    if (tcheck === null) $("ta").checked = !!sky.ta;
+    else if (sky.seq !== tcheck) {
+      tcheck = null;
+      if (sky.note) say(sky.note, "err", "ts");
+      else say(sky.trips.length ? "Following. The display is on the trip view now." : "Not following any flights now.", "ok", "ts");
+    }
+  }
+
+  if (tf && !window.DEMO) {
+    var came = /[?&]trips=([^&]*)/.exec(location.search);
+    if (came) {
+      try {
+        $("tt").value = decodeURIComponent(came[1]).split(";").map(function (part) {
+          return part.replace(":", ": ").replace(/\+/g, " ");
+        }).join("\n");
+        tf.parentNode.setAttribute("data-stay", "");
+        tf.parentNode.open = true;
+        say("These flights came with the link. Press the button to follow them.", "ok", "ts");
+        setTimeout(function () { tf.parentNode.scrollIntoView(); }, 300);
+      } catch (e) { /* not a link this page made */ }
+    }
+    tf.onsubmit = function (e) {
+      e.preventDefault();
+      tcheck = sky ? sky.seq : -1;
+      say("One moment…", "hint", "ts");
+      toDisplay("trips=" + encodeURIComponent($("tt").value)).catch(function () {
+        tcheck = null;
+        say(NO_ANSWER, "err", "ts");
+      });
+    };
+    $("ta").onchange = function () {
+      toDisplay("ta=" + (this.checked ? 1 : 0)).catch(function () {});
+    };
+    setInterval(function () { if (tcheck !== null) load(); }, 3000);
   }
 
   // ---- cards that fold away: each phone remembers which it left open.

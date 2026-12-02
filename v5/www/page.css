@@ -21,7 +21,7 @@ h2 { font-size: .8em; margin: 0 0 10px; color: var(--dim); text-transform: upper
 p { margin: .6em 0; }
 a { color: var(--amber); }
 label { display: block; margin-top: 14px; font-weight: 600; }
-input, select, button {
+input, select, button, textarea {
   font: inherit; color: var(--text); width: 100%; margin-top: 6px; padding: 11px 12px;
   background: var(--field); border: 1px solid var(--line); border-radius: 10px;
 }
@@ -29,7 +29,7 @@ input:focus, select:focus, button:focus-visible, summary:focus-visible { outline
 input[type=checkbox] { width: auto; margin: 0 6px 0 0; }
 button { margin-top: 16px; background: var(--amber); color: #1b1300; border: 0; font-weight: 700; }
 button:active { filter: brightness(.85); }
-.plain { font-weight: 400; margin-top: 10px; }
+.plain, #pg label { font-weight: 400; margin-top: 10px; }
 .hint { font-size: .85em; color: var(--dim); margin: 6px 0 0; }
 .err, .ok { padding: 10px 12px; border-radius: 10px; margin: 0 0 4px; }
 .err { background: #3a1616; border: 1px solid #a33; }
@@ -47,6 +47,8 @@ details.card > summary { padding: 8px 0; margin: -8px 0; }
 details.card > summary h2 { display: inline; margin: 0; }
 details.card[open] > summary { margin-bottom: 4px; }
 .plist { margin: 0; }
+textarea { resize: vertical; }
+#tl p { margin: 0 0 8px; }
 
 /* the four views, as large buttons */
 .views { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -60,7 +62,8 @@ details.card[open] > summary { margin-bottom: 4px; }
 .view input:focus-visible + span { outline: 2px solid var(--amber); outline-offset: 1px; }
 /* the choices under the views: a larger tick box in the page's amber */
 .opt { margin-top: 16px; }
-.opt input { width: 18px; height: 18px; vertical-align: -3px; accent-color: var(--amber); }
+.opt input, #pg input { width: 18px; height: 18px; vertical-align: -3px; accent-color: var(--amber); }
+#pg { border: 0; padding: 0; margin: 14px 0 0; }
 
 /* what the display shows now, and the live map */
 .now { margin: 0; font-weight: 600; }
@@ -105,7 +108,7 @@ details.card[open] > summary { margin-bottom: 4px; }
 
 /* the "Colors" card: each swatch is a radio button coloured by code.py */
 .sw { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; margin: 14px 0 0; }
-.sw legend { font-weight: 600; padding: 0 0 8px; }
+.sw legend, #pg legend { font-weight: 600; padding: 0 0 8px; }
 .sw input { appearance: none; -webkit-appearance: none; width: 44px; height: 44px; margin: 0; border: 3px solid var(--card); border-radius: 50%; }
 .sw input:checked { box-shadow: 0 0 0 3px #fff; }
 .apart { margin-top: 18px; border-top: 1px solid var(--line); }

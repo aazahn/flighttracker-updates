@@ -1,37 +1,49 @@
 {
- "version": 4,
- "folder": "v4",
+ "version": 5,
+ "folder": "v5",
  "needs": 1,
- "notes": "A test update: the start screen now shows the version number.",
- "date": "2026-11-30",
+ "notes": "Follow flights by number on the new Trips card, see how far along passing flights are, and choose which details are shown in turn.",
+ "date": "2026-12-02",
  "files": {
   "code.py": [
-   163064,
-   "14b2224b5bb2dbeb0602213b8fbff4f4c4854fa911fe382b8e02696b93cb31dd"
+   190205,
+   "cc15fcbb24eb96a0ea19c86270202f549104a8f62111ca0e3c48582ae1694339"
   ],
   "updater.py": [
    11339,
    "8016655f8950bf8bc8bd6d17a724e16062823ef2308cb272097bdd686cc4d9e3"
   ],
+  "trips.py": [
+   16085,
+   "9d1cbc3d4222f43394674cc6294354a7c34cf708ab3b6c09437a5d87a1e37623"
+  ],
   "layout_airport.py": [
    6482,
    "f8e8486e50d6f452e6d73dcc8dc1f49b0765d1b4f4a7ab3ac624bc665c0c2906"
   ],
+  "layout_bar.py": [
+   1849,
+   "936c024b5410e53517ea8259355e392e323a065139c6488fae66356039cf0b90"
+  ],
   "layout_motion.py": [
-   8457,
-   "e88c1fd56c5d9eca95ee203f22ff4a4b3b9f1fc6d4ea5f3a54d1f054b6590ea9"
+   10000,
+   "9f7bbdcda349f4318246d5c62b9bacd1eab77596b1ac661fe2aa5f8c73f502b0"
   ],
   "layout_radar.py": [
    5106,
    "d4ff47fcca36a38f7f69d0a5e6a2d45d21391c7ec36b5266c3de346b3490d2eb"
   ],
+  "layout_trip.py": [
+   3029,
+   "6eafed0514c71537b7531ab322fbf63b2c3d653c4703b0194e376a711ff5b198"
+  ],
   "www/page.js": [
-   20329,
-   "8022b9602adfcc89d35a04d2f1859f7dd49458c1a584881c005f42e079222c87"
+   22776,
+   "5ef0c0b6224b99c4b8df3c41f68020748448453e2a2c146407698a43b9311752"
   ],
   "www/page.css": [
-   6438,
-   "f650baf662438649cad9373f31dc3e68a90d026ff59215b22f535be9e41a5fc8"
+   6589,
+   "289258b29b32813f6bbd180161a96e8c75e150ac34f78df617d82857fab61866"
   ],
   "fonts/tiny3x5.bdf": [
    10136,
@@ -42,5 +54,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "f6949f4b95d374e5926a52bdb58614a9fea77ae7fe7baf7c7b1f6459cdf7bc62"
+ "sig": "7a8dd534c9b6ba3873795f0399f9963e54ccf1f240c8a915c16c4a4ba9a13c55"
 }

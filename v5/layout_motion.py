@@ -3,7 +3,7 @@
 #   rows  0-17  a side-on aircraft: rolling and lifting off a runway, coming
 #               down onto one, or flying past drifting clouds
 #   rows 20-24  callsign and route
-#   rows 26-30  one line that rotates through the other details
+#   rows 26-30  one line that rotates through the other details chosen
 #
 # This is the "plane" view. code.py creates one Motion, adds motion.group to
 # the display, calls motion.set_flight() after each poll and motion.tick()
@@ -11,6 +11,7 @@
 
 import displayio
 from adafruit_display_text import label
+from layout_bar import Bar
 
 WIDTH = 64
 GROUND_ROW = 17  # the runway is drawn on this row
@@ -37,6 +38,10 @@ LEVEL, NOSE_UP, NOSE_DOWN = 0, 1, 2
 
 # (speed in px/s, starting offset in px, row) for each cloud; the last is nearer
 CLOUDS = ((5, 0, 2), (5, 37, 9), (10, 20, 5))
+
+# Which pages of the rotating line are shown: the same bits as code.py's
+# DETAILS_SHOWN (trip progress, 16, comes ready-made from code.py).
+SHOW_AIRLINE, SHOW_AIRCRAFT, SHOW_ALTITUDE, SHOW_SPEED = 1, 2, 4, 8
 
 
 class Motion:
@@ -98,6 +103,10 @@ class Motion:
         self.page_right = label.Label(ui.font, text="", color=c["WHITE"], x=0, y=29)
         for item in (self.call, self.route, self.page_left, self.page_right):
             self.group.append(item)
+        # How far along its journey the aircraft is, on the trip progress page
+        # of the rotating line. Hidden on every other page.
+        self.bar = Bar(c["GREY"], c["CYAN"], c["AMBER"])
+        self.group.append(self.bar.group)
 
         self.phase = "CRUISE"
         self.pages = []
@@ -105,9 +114,17 @@ class Motion:
         self.page_time = 0
         self.start = 0
 
-    def _row(self, left, right, ltext, lcolour, rtext, rcolour):
-        """Left- and right-aligned text on one row; the right side has priority."""
+    def _row(self, left, right, ltext, lcolour, rtext, rcolour, part=None):
+        """Left- and right-aligned text on one row; the right side has priority.
+        `part` (a page's fifth item, the part of the journey flown from 0 to 1)
+        draws the progress bar between the two; without it the bar is hidden."""
         text_px = self.ui.text_px
+        if part is None:
+            self.bar.hide()
+        else:
+            # 2 dark columns on each side; text_px() counts the gap after a glyph
+            start = text_px(ltext) + 1
+            self.bar.show(start, left.y - 3, WIDTH - text_px(rtext) - 2 - start, part)
         while text_px(rtext) > WIDTH:
             rtext = rtext[:-1]
         room = WIDTH - 1 - text_px(rtext) if rtext else WIDTH
@@ -119,9 +136,12 @@ class Motion:
         right.x = WIDTH - text_px(rtext)
         right.text = rtext
 
-    def set_flight(self, plane, info, tint, now):
+    def set_flight(self, plane, info, tint, now, shown=15, trip=()):
         """Show a new aircraft (or fresh numbers for the same one). `tint` is
-        the colour to draw the aircraft in, normally one of the airline's."""
+        the colour to draw the aircraft in, normally one of the airline's.
+        `shown` says which details the rotating line shows (the SHOW_ bits
+        added together), and `trip` is code.py's trip progress pages, put
+        after the others; the one with a fifth item has the progress bar."""
         c = self.ui.colours
         fps = plane["vrate_fps"]
         low = (plane["alt_ft"] or 0) < LOW_BELOW_FT
@@ -143,15 +163,23 @@ class Motion:
         speed, speed_colour = self.ui.speed(plane)  # over the ground, or through the air
         where = "{:.1f}mi {}".format(plane["dist_mi"], self.ui.compass(plane["bearing"]))
         airline = info["airline"] or info["owner"]
-        self.pages = [(phase, phase_colour, alt, c["GREEN"]), (speed, speed_colour, where, c["CYAN"])]
-        if airline:
+        self.pages = []
+        if shown & SHOW_ALTITUDE:
+            self.pages.append((phase, phase_colour, alt, c["GREEN"]))
+        if shown & SHOW_SPEED:
+            self.pages.append((speed, speed_colour, where, c["CYAN"]))
+        if airline and shown & SHOW_AIRLINE:
             self.pages.append((airline[:16], c["PINK"], "", c["WHITE"]))
-        if info["aircraft"]:
+        if info["aircraft"] and shown & SHOW_AIRCRAFT:
             self.pages.append((info["aircraft"], c["BLUE"], "", c["WHITE"]))
+        self.pages.extend(trip)
         if self.page < 0 or self.page >= len(self.pages):
             self.page = 0
             self.page_time = now
-        self._row(self.page_left, self.page_right, *self.pages[self.page])
+        if self.pages:
+            self._row(self.page_left, self.page_right, *self.pages[self.page])
+        else:  # nothing chosen: the line is empty
+            self._row(self.page_left, self.page_right, "", c["WHITE"], "", c["WHITE"])
 
     def tick(self, now):
         """Advance the animation and the rotating line. Call ~10 times a second."""
