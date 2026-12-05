@@ -8,7 +8,8 @@
 #          altitude and distance, then how many aircraft are on the scope
 #
 # This is the "radar" view. code.py creates one Radar, adds radar.group to the
-# display, and calls radar.update() after each poll.
+# display, and calls radar.update() after each poll, and recolour() when the
+# colours of the text are chosen again.
 
 import math
 
@@ -30,11 +31,12 @@ NORTH = ("#...#", "##..#", "#.#.#", "#..##", "#...#")
 class Radar:
     def __init__(self, ui):
         """`ui` supplies font (the 3x5 font) and colours (a dict by name)."""
+        self.ui = ui
         c = ui.colours
         self.group = displayio.Group()
 
         self.bitmap = displayio.Bitmap(2 * R + 1, 2 * R + 1, 8)
-        palette = displayio.Palette(8)
+        self.palette = palette = displayio.Palette(8)
         palette[RING] = 0x001000  # the dimmest green the panel can show
         palette[HOME] = c["WHITE"]
         palette[TRAIL] = c["GREY"]
@@ -65,6 +67,18 @@ class Radar:
             lbl = label.Label(ui.font, text="", color=colour, x=TEXT_X, y=row_y)
             self.lines.append(lbl)
             self.group.append(lbl)
+
+    def recolour(self):
+        """Take the three colours chosen for the text from ui.colours again
+        ("AMBER", "WHITE" and "CYAN": see code.py). Each part goes by the name
+        it was made with, so two of them sharing a colour for a while does not
+        tie them together. The other colours never change."""
+        c = self.ui.colours
+        self.palette[HOME] = c["WHITE"]
+        self.palette[NEAREST] = c["AMBER"]
+        self.lines[0].color = c["AMBER"]
+        self.lines[1].color = c["WHITE"]
+        self.lines[3].color = c["CYAN"]
 
     def update(self, planes, route, radius_km):
         """Redraw. `planes` is every airborne aircraft in range, nearest first,

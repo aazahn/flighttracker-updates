@@ -1,13 +1,13 @@
 {
- "version": 5,
- "folder": "v5",
+ "version": 6,
+ "folder": "v6",
  "needs": 1,
- "notes": "Follow flights by number on the new Trips card, see how far along passing flights are, and choose which details are shown in turn.",
- "date": "2026-12-02",
+ "notes": "Color changes now show at once, without the display restarting.",
+ "date": "2026-12-05",
  "files": {
   "code.py": [
-   190205,
-   "cc15fcbb24eb96a0ea19c86270202f549104a8f62111ca0e3c48582ae1694339"
+   191408,
+   "a2562a17570033ec5f9c09aa2635968e17f37c41a11a44a094aaeffa7929447c"
   ],
   "updater.py": [
    11339,
@@ -18,28 +18,28 @@
    "9d1cbc3d4222f43394674cc6294354a7c34cf708ab3b6c09437a5d87a1e37623"
   ],
   "layout_airport.py": [
-   6482,
-   "f8e8486e50d6f452e6d73dcc8dc1f49b0765d1b4f4a7ab3ac624bc665c0c2906"
+   7089,
+   "f7098ca267d7b3b100e893a60fe45e5d59150ed0c48dc210414eb445520d6acf"
   ],
   "layout_bar.py": [
-   1849,
-   "936c024b5410e53517ea8259355e392e323a065139c6488fae66356039cf0b90"
+   2187,
+   "e39f81f3a1130020928dcb05f4e87dc496b76a30b777dd0a15a7ee3b257ba378"
   ],
   "layout_motion.py": [
-   10000,
-   "9f7bbdcda349f4318246d5c62b9bacd1eab77596b1ac661fe2aa5f8c73f502b0"
+   10718,
+   "247c3a892408ba6e741e973fe21aaa823406e91a7631a850cb14a0fb1825ca54"
   ],
   "layout_radar.py": [
-   5106,
-   "d4ff47fcca36a38f7f69d0a5e6a2d45d21391c7ec36b5266c3de346b3490d2eb"
+   5760,
+   "fd870db694286b0b24697c2bf0336c77c8084c9cfcd80d25a16a1ea934879073"
   ],
   "layout_trip.py": [
-   3029,
-   "6eafed0514c71537b7531ab322fbf63b2c3d653c4703b0194e376a711ff5b198"
+   3603,
+   "57a4e27a91ae361eab2ceb8af5b80cf421eaa45a20e397da2fbdde320786cd4d"
   ],
   "www/page.js": [
-   22776,
-   "5ef0c0b6224b99c4b8df3c41f68020748448453e2a2c146407698a43b9311752"
+   22574,
+   "97579bc1455ff253616d673fa50b047c013eb95b101f9db3b6602f2d0cfdba9d"
   ],
   "www/page.css": [
    6589,
@@ -54,5 +54,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "7a8dd534c9b6ba3873795f0399f9963e54ccf1f240c8a915c16c4a4ba9a13c55"
+ "sig": "7f0031639076021656224839704a2d41b0a8a9b66712641562ed596b83ec106d"
 }

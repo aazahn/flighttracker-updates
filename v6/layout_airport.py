@@ -18,7 +18,8 @@
 # is always in minutes.
 #
 # These are the "airport" and "cities" views. code.py creates one Board, adds board.group to
-# the display, and calls board.update() after each poll.
+# the display, and calls board.update() after each poll, and board.recolour()
+# when the colours of the text are chosen again.
 
 import displayio
 from adafruit_display_text import label
@@ -54,6 +55,18 @@ class Board:
             self.rows.append(row)
             for item in row:
                 self.group.append(item)
+
+    def recolour(self):
+        """Take the three colours chosen for the text from ui.colours again
+        ("AMBER", "WHITE" and "CYAN": see code.py), each part by the name it
+        was made with. The first label of each row is coloured at every
+        update(), by whether the aircraft is arriving or departing."""
+        c = self.ui.colours
+        self.code.color = c["AMBER"]
+        self.clock.color = c["WHITE"]
+        for _, other, when in self.rows:
+            other.color = c["WHITE"]
+            when.color = c["CYAN"]
 
     def _right(self, lbl, text, edge=WIDTH):
         """Put `text` in `lbl` so that it ends at column `edge`. Returns the

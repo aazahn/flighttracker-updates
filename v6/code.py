@@ -52,8 +52,11 @@ from adafruit_display_text import label
 from adafruit_httpserver import GET, POST, Response, Server
 from adafruit_matrixportal.matrix import Matrix
 from layout_airport import Board
+from layout_bar import Bar
 from layout_motion import Motion
 from layout_radar import Radar
+from layout_trip import Trip
+import trips
 import updater
 from watchdog import WatchDogMode
 
@@ -228,6 +231,31 @@ def airspeed_choice():
 
 AIRSPEED = airspeed_choice()
 
+# Which details of the aircraft described the flag and plane views show in
+# turn on their rotating line: a whole number made of these, added together.
+# Trip progress (where the flight is from and going, and how far along it is)
+# costs one more web request for each new flight number, so it is off unless
+# chosen. Chosen on the display's page.
+SHOW_AIRLINE, SHOW_AIRCRAFT, SHOW_ALTITUDE, SHOW_SPEED, SHOW_TRIP = 1, 2, 4, 8, 16
+DETAIL_NAMES = ("Airline", "Aircraft type", "Altitude", "Speed",
+                "Trip progress (where it is from and going, and how far along)")  # fmt: skip
+
+
+def details_choice():
+    """DETAILS_SHOWN, from what is saved or settings.toml. The default is the
+    first four, as before there was a choice."""
+    return setting_choice("pg", "DETAILS_SHOWN", range(32), 15)
+
+
+DETAILS_SHOWN = details_choice()
+
+# The flights being followed in the trip view (see trips.py, and "trips" in
+# the network section), as entered on the display's page and kept in one
+# line: "AARON:AA1387+AA302;MOM:DL7". TRIP_AUTO: go to the trip view by
+# itself when one of them takes off, and back when the trips are over.
+TRIPS_TEXT = saved.get("trips") if isinstance(saved.get("trips"), str) else ""
+TRIP_AUTO = setting_choice("ta", "TRIP_AUTO", (0, 1), 1) == 1
+
 # Updates over the internet (see updater.py and the "updates" part of the
 # network section). UPDATE_URL is where releases are published. UPDATE_KEY is
 # this display's key: a release is only accepted if it was signed with the
@@ -298,8 +326,9 @@ BLACK = 0x000000
 # from the colours in TEXT_COLOURS and remembered by name:
 #   headings and callsigns (HEAD_COLOUR), ordinary text (TEXT_COLOUR), and
 #   figures such as distances, times and addresses (FIGURE_COLOUR).
-# Each role is (saved name, settings.toml key, default). Colours are built into
-# the labels when they are made, so a new choice takes effect at a restart.
+# Each role is (saved name, settings.toml key, default). A new choice is put on
+# the panel at once by use_colours() (display section), which colours every
+# label again. So read these three when drawing; never keep a copy of one.
 TEXT_COLOURS = (
     ("WHITE", WHITE), ("AMBER", AMBER), ("YELLOW", YELLOW), ("ORANGE", ORANGE),
     ("RED", RED), ("PINK", PINK), ("VIOLET", VIOLET), ("BLUE", BLUE),
@@ -327,12 +356,12 @@ def setting_colour(name, key, default):
 
 
 def chosen_colours(defaults=False):
-    """The three colour names as they will be at the next start, or with
+    """The three colour names as chosen (and as the next start uses them), or with
     `defaults` as they would be with nothing saved."""
     return [setting_colour(None if defaults else n, k, d) for n, k, d in COLOUR_ROLES]
 
 
-COLOURS_RUNNING = chosen_colours()  # the names in use since this start
+COLOURS_RUNNING = chosen_colours()  # the names on the panel now (see use_colours())
 HEAD_COLOUR, TEXT_COLOUR, FIGURE_COLOUR = [dict(TEXT_COLOURS)[n] for n in COLOURS_RUNNING]
 
 # ----------------------------------------------------------------- watchdog
@@ -357,7 +386,8 @@ def feed():
 # Flight screen on the 64x32 panel (the "flag" view; the other two views are
 # set up at the end of this section):
 #   rows  1-21  airline flag (16x16) with callsign, route and distance beside it
-#   rows 25-29  one line that rotates through airline, aircraft, altitude, speed
+#   rows 25-29  one line that rotates through the details chosen: airline,
+#               aircraft, altitude, speed and trip progress
 matrix = Matrix(width=64, height=32, bit_depth=4)
 display = matrix.display
 
@@ -392,9 +422,13 @@ dist_lbl = label.Label(FONT, text="", color=FIGURE_COLOUR, x=TEXT_X, y=20)
 page_left = label.Label(FONT, text="", color=TEXT_COLOUR, x=0, y=28)
 page_right = label.Label(FONT, text="", color=TEXT_COLOUR, x=0, y=28)
 
+# How far along its journey the aircraft is, on the trip progress page of the
+# bottom line (see trip_pages()). Hidden on every other page.
+flag_bar = Bar(GREY, FIGURE_COLOUR, HEAD_COLOUR)
+
 flight = displayio.Group()
 flight.append(displayio.TileGrid(flag_bitmap, pixel_shader=flag_palette, x=0, y=3))
-for item in (call_big, call_small, route_lbl, dist_lbl, page_left, page_right):
+for item in (call_big, call_small, route_lbl, dist_lbl, page_left, page_right, flag_bar.group):
     flight.append(item)
 flight.hidden = True
 
@@ -484,9 +518,11 @@ def show_lines(lines, qr=False):
     show_group(status)
 
 
-def show(a="", b="", c="", colour=HEAD_COLOUR):
-    """Three-line status screen."""
-    show_lines(((a, colour), (b, TEXT_COLOUR), (c, FIGURE_COLOUR)))
+def show(a="", b="", c="", colour=None):
+    """Three-line status screen. The first line is in `colour`, or without it
+    in the colour chosen for headings: looked up now, not when this function
+    was made, as the choice can change while the program runs."""
+    show_lines(((a, HEAD_COLOUR if colour is None else colour), (b, TEXT_COLOUR), (c, FIGURE_COLOUR)))
 
 
 # Airline "flags": 16x16 drawings that suggest each airline's logo. Each entry
@@ -1369,8 +1405,17 @@ def short_airline(name):
 
 def show_page(page):
     """One page of the bottom line: (left text, colour, right text, colour).
-    The right side has priority; the left is trimmed to keep a 2 px gap."""
-    ltext, lcolour, rtext, rcolour = page
+    The right side has priority; the left is trimmed to keep a 2 px gap.
+    A page with a fifth item is the trip progress page: the item is the part
+    of the journey flown, from 0 to 1, drawn as a bar between the two texts
+    (see trip_pages()). On every other page the bar is hidden."""
+    ltext, lcolour, rtext, rcolour = page[:4]
+    if len(page) > 4:
+        # 2 dark columns on each side; text_px() counts the gap after a glyph
+        start = text_px(ltext) + 1
+        flag_bar.show(start, 25, WIDTH - text_px(rtext) - 2 - start, page[4])
+    else:
+        flag_bar.hide()
     while text_px(rtext) > WIDTH:
         rtext = rtext[:-1]
     room = WIDTH - 1 - text_px(rtext) if rtext else WIDTH
@@ -1405,8 +1450,79 @@ def speed_shown(plane):
     return "{}mph".format(plane["speed_mph"]), VIOLET
 
 
-def flight_pages(plane, info):
-    """The pages of the rotating bottom line for one aircraft."""
+def journey(plane):
+    """Where the aircraft is on its way: (the airport it is from, the one it
+    is going to, the part of the way flown from 0 to 1), each airport as
+    route_stops() gives it. None when that is not known: its flight number is
+    not in the route list, or none of the list's legs fits where the aircraft
+    is (the list is then about another flight with the same number).
+    adsbdb's route is not used for this: it is wrong too often.
+    This asks the route list the first time a flight number is seen, so it
+    is only for the aircraft the panel describes."""
+    here = (plane.get("lat"), plane.get("lon"))
+    if not plane["callsign"] or here[0] is None or here[1] is None:
+        return None
+    try:
+        stops = route_stops(plane["callsign"])
+    except Exception as err:  # pylint: disable=broad-except
+        print("route lookup failed:", repr(err))
+        return None
+    best, best_detour = None, None
+    for a, b in zip(stops, stops[1:]):  # each leg: first to second, second to third...
+        if a[3] is None or b[3] is None:
+            continue
+        start, end = (a[3], a[4]), (b[3], b[4])
+        fits = trips.along(start, end, here)
+        if fits is None:
+            continue
+        # The leg it is least out of its way on, if more than one fits.
+        detour = trips.miles(start, here) + fits[1] - fits[2]
+        if best is None or detour < best_detour:
+            best, best_detour = (a, b, fits[0]), detour
+    return best
+
+
+def city_name(stop):
+    """The place an airport serves, for the panel; its code if not known."""
+    return plain_caps(stop[2]).strip() or stop[0] or stop[1]
+
+
+def trip_pages(plane):
+    """The two trip progress pages for the aircraft described, if its
+    journey is known: where it is from and going, by place ("CHICAGO→DENVER",
+    both names shortened alike until the line fits), and its two airports'
+    codes with a bar between them that shows how far along it is. The bar
+    page has a fifth item, the part flown (see show_page()). [] when the
+    journey is not known or trip progress is not chosen."""
+    if not DETAILS_SHOWN & SHOW_TRIP:
+        return []
+    found = journey(plane)
+    if found is None:
+        return []
+    start, end, part = found
+    a, b = city_name(start), city_name(end)
+    while text_px(a + ARROW + b) > WIDTH:
+        if len(a) > len(b):
+            a = a[:-1].rstrip()
+        else:
+            b = b[:-1].rstrip()
+    return [
+        (a + ARROW + b, TEXT_COLOUR, "", TEXT_COLOUR),
+        (start[0] or start[1], TEXT_COLOUR, end[0] or end[1], TEXT_COLOUR, part),
+    ]
+
+
+def page_words(page):
+    """One page of the bottom line as plain text, for the console log."""
+    if len(page) > 4:
+        return "{} {}% {}".format(page[0], int(page[4] * 100 + 0.5), page[2])
+    return "{} {}".format(page[0], page[2]).strip()
+
+
+def flight_pages(plane, info, trip=True):
+    """The pages of the rotating bottom line for one aircraft: the details
+    chosen in DETAILS_SHOWN. `trip` False leaves out the trip progress pages
+    (and so the route lookup they need)."""
     airline = info["airline"] or info["owner"]
     if len(airline) > 16:
         airline = short_airline(airline)
@@ -1425,14 +1541,16 @@ def flight_pages(plane, info):
         track = "{}{} {}".format(deg, DEGREE, compass(deg))
 
     pages = []
-    if airline:
+    if airline and DETAILS_SHOWN & SHOW_AIRLINE:
         pages.append((airline, PINK, "", TEXT_COLOUR))
-    if info["aircraft"]:
+    if info["aircraft"] and DETAILS_SHOWN & SHOW_AIRCRAFT:
         pages.append((info["aircraft"], BLUE, "", TEXT_COLOUR))
-    if alt:
+    if alt and DETAILS_SHOWN & SHOW_ALTITUDE:
         pages.append((alt, GREEN, climb, climb_colour))
-    if speed or track:
+    if (speed or track) and DETAILS_SHOWN & SHOW_SPEED:
         pages.append((speed, speed_colour, track, FIGURE_COLOUR))
+    if trip:
+        pages += trip_pages(plane)
     return pages
 
 
@@ -1463,8 +1581,8 @@ def show_flight(plane, info):
 #            (layout_airport.py). This one looks around the airport, not home.
 # With CYCLE on, the flag and plane views show each aircraft in range in turn
 # instead of only the nearest (see "taking turns" below).
-VIEW_NAMES = ("flag", "radar", "plane", "airport", "cities")
-FLAG_VIEW, RADAR_VIEW, PLANE_VIEW, AIRPORT_VIEW, CITIES_VIEW = 0, 1, 2, 3, 4
+VIEW_NAMES = ("flag", "radar", "plane", "airport", "cities", "trip")
+FLAG_VIEW, RADAR_VIEW, PLANE_VIEW, AIRPORT_VIEW, CITIES_VIEW, TRIP_VIEW = 0, 1, 2, 3, 4, 5
 # Two views of the same thing, the traffic at the chosen airport: "airport"
 # lists flight numbers and times of day, "cities" the places the flights are
 # coming from or going to and minutes. They share a poll and a layout.
@@ -1487,6 +1605,7 @@ ui.colours = {
     # The layouts ask for these three by their old names; they are the colours
     # chosen for the text (see COLOUR_ROLES), so the layouts follow the choice.
     # The radar's home dot ("WHITE") and nearest aircraft ("AMBER") follow too.
+    # use_colours() changes them here when the choice changes.
     "AMBER": HEAD_COLOUR, "WHITE": TEXT_COLOUR, "CYAN": FIGURE_COLOUR,
 }  # fmt: skip
 ui.text_px = text_px
@@ -1496,11 +1615,40 @@ ui.compass = compass
 radar = Radar(ui)
 motion = Motion(ui)
 board_view = Board(ui)
-for layout in (radar, motion, board_view):
+trip_view = Trip(ui)
+for layout in (radar, motion, board_view, trip_view):
     layout.group.hidden = True
     root.append(layout.group)
     screens.append(layout.group)
 print("views ready")
+
+
+def use_colours(names, draw=True):
+    """Put the three colours named (headings, text, figures: see
+    COLOUR_ROLES) on the panel at once. Each label and bar is given its
+    role's colour again, in code.py's own flag view and in every layout, and
+    the view on the panel is drawn again (unless `draw` is False: the caller
+    redraws it anyway). Everything else reads the three when it draws."""
+    global COLOURS_RUNNING, HEAD_COLOUR, TEXT_COLOUR, FIGURE_COLOUR
+    COLOURS_RUNNING = list(names)
+    HEAD_COLOUR, TEXT_COLOUR, FIGURE_COLOUR = [dict(TEXT_COLOURS)[n] for n in COLOURS_RUNNING]
+    c = ui.colours  # what the layouts read when they colour their parts
+    c["AMBER"], c["WHITE"], c["CYAN"] = HEAD_COLOUR, TEXT_COLOUR, FIGURE_COLOUR
+    call_big.color = call_small.color = HEAD_COLOUR
+    route_lbl.color = TEXT_COLOUR
+    dist_lbl.color = FIGURE_COLOUR
+    # The bottom line and the status lines are coloured each time they are
+    # written; this is only until then. A status screen on the panel keeps
+    # its lines as they are (a heading, a red error) until the next message.
+    page_left.color = page_right.color = TEXT_COLOUR
+    if view_up:
+        for lbl in status_lines:
+            lbl.color = TEXT_COLOUR
+    flag_bar.colours(GREY, FIGURE_COLOUR, HEAD_COLOUR)
+    for layout in (radar, motion, board_view, trip_view):
+        layout.recolour()
+    if draw and view_up:
+        redraw()  # the bottom line and the pages kept for it, in the new colours
 
 view_pages = []  # the flag view's rotating bottom line, for wait_showing()
 # The last poll of each kind, so a view can be drawn again after a tap or
@@ -1511,9 +1659,6 @@ airport_poll = None
 airport_passing = []  # other aircraft near the airport at its last poll, for the page's map
 FRESH_SECONDS = 90  # a poll older than this is not worth drawing
 poll_wanted = False  # the view on the panel is waiting for a poll of its kind
-# New colours were chosen on the page: track_flights() restarts the program
-# once it is safe to (see apply_display()).
-restart_wanted = False
 
 # ---- taking turns
 # The aircraft the flag or plane view is describing, so that the page can
@@ -1586,7 +1731,9 @@ def draw_described():
     plane, info = home_poll[1][turn["index"]], turn["info"]
     if view == PLANE_VIEW:
         now = view_seconds()
-        motion.set_flight(plane, info, plane_tint(plane, info), now)
+        motion.set_flight(
+            plane, info, plane_tint(plane, info), now, DETAILS_SHOWN, trip_pages(plane)
+        )
         motion.tick(now)
         show_group(motion.group)
     else:
@@ -1612,15 +1759,16 @@ def next_aircraft():
     draw_described()
 
 
-def auto_view_next(index, minutes, since, now, have_airport):
+def auto_view_next(index, minutes, since, now, have_airport, have_trips=False):
     """For "change view by itself": the view to move to, or None if it is
     not time yet (or the setting is off, `minutes` 0). `since` is when the
     view last changed; both times are time.monotonic() values. The airport
-    and cities views are passed over while no airport has been chosen."""
+    and cities views are passed over while no airport has been chosen, and
+    the trip view while no flights are being followed."""
     if not minutes or now - since < minutes * 60:
         return None
     index = (index + 1) % len(VIEW_NAMES)
-    while index in AIRPORT_VIEWS and not have_airport:
+    while (index in AIRPORT_VIEWS and not have_airport) or (index == TRIP_VIEW and not have_trips):
         index = (index + 1) % len(VIEW_NAMES)
     return index
 
@@ -1726,6 +1874,9 @@ def redraw():
     """Draw the current view from the last poll of its kind. If there is none
     recent enough, say so on the panel and ask for one."""
     global poll_wanted, view_pages, view_up
+    if view == TRIP_VIEW:
+        draw_trip()  # it has no poll of its own kind to wait for
+        return
     last = airport_poll if view in AIRPORT_VIEWS else home_poll
     if view in AIRPORT_VIEWS and AIRPORT is None:
         view_pages = []
@@ -2014,6 +2165,360 @@ def add_airspeed(planes, lat, lon):
             p["air_mph"] = air
 
 
+# ---- trips: following flights by number (the sums and states are in trips.py)
+# Finding a flight wherever it is takes two services. One (adsb.lol) can be
+# asked for an aircraft by its callsign anywhere in the world, but only 500
+# times a day, so it is used to find each aircraft and to find it again when
+# it is lost. Once the aircraft's own radio address is known, OpenSky is asked
+# for it in a small box around where it should be by now, which costs one
+# credit like the usual poll, and that is how it is followed.
+LIVE_URL = "https://api.adsb.lol/v2/callsign/"
+OVER_URL = "https://nominatim.openstreetmap.org/reverse"
+LOOK_GAP = 180  # seconds between questions to the 500-a-day service, unless it says otherwise
+TRIPS_KEPT = 36 * 3600  # trips are forgotten this long after they were entered
+TRIPS_DONE = 2 * 3600  # or this long after the last flight has landed
+TRIP_TURN = 12  # seconds each traveller is on the panel when there are several
+# The travellers being followed: [{"name": ..., "legs": [leg, ...]}], each leg
+# as trips.new_leg() makes it.
+trip_list = []
+# look: when the 500-a-day service may next be asked; gap: the wait between
+#   questions, from its own count of what is left
+# turn: which leg's turn it is to be looked for; took_off: a flight has just
+#   been seen in the air for the first time (the view may switch to it)
+# back: the view to go back to when the trips are over, if the trip view was
+#   switched to by itself; shown, since: the traveller on the panel
+trip = {"look": 0, "gap": LOOK_GAP, "turn": 0, "took_off": False, "back": None,
+        "shown": 0, "since": 0, "set": None}  # fmt: skip
+
+
+def trips_load(text):
+    """Start following what was typed (already checked by trips.parse)."""
+    global trip_list
+    found, _ = trips.parse(text)
+    trip_list = [
+        {"name": t["name"], "legs": [trips.new_leg(f) for f in t["flights"]]} for t in found
+    ]
+    trip.update(look=0, turn=0, took_off=False, shown=0, since=uptime(), set=uptime())
+
+
+def stop_of(stop):
+    """An airport from route_stops() as a trip leg keeps it: (code, place,
+    latitude, longitude), or None if where it is was not given."""
+    if len(stop) < 5 or stop[3] is None or stop[4] is None:
+        return None
+    return (stop[0] or stop[1], stop[2], stop[3], stop[4])
+
+
+def leg_route(leg):
+    """Find out where a leg goes, once. Each callsign the flight might fly
+    under is looked up in the route list; those in it are kept as the ones to
+    look for, the first of them giving the two ends. An airline that
+    trips.OPERATORS does not know is asked of adsbdb. May raise an error if
+    a service cannot be reached; it is then tried again later."""
+    if not leg["calls"]:
+        found = _get_json("{}/callsign/{}".format(ADSBDB_URL, leg["flight"]))
+        route = found.get("flightroute") if isinstance(found, dict) else None
+        if route and route.get("callsign_icao"):
+            leg["calls"] = [route["callsign_icao"]]
+    known = []
+    for call in leg["calls"]:
+        stops = route_stops(call)
+        if len(stops) >= 2:
+            known.append(call)
+            if leg["start"] is None:
+                leg["start"], leg["end"] = stop_of(stops[0]), stop_of(stops[-1])
+    if known:
+        leg["calls"] = known
+    leg["routed"] = True
+
+
+def leg_ends(leg):
+    """With the aircraft in sight: for a flight number that calls at more
+    than two airports, pick the pair it is between now."""
+    stops = route_stops(leg["call"]) if leg["call"] else []
+    if len(stops) < 3 or leg["pos"] is None:
+        return
+    best = None
+    for i in range(len(stops) - 1):
+        a, b = stop_of(stops[i]), stop_of(stops[i + 1])
+        if a and b:
+            fit = trips.along(a[2:4], b[2:4], leg["pos"])
+            if fit and (best is None or fit[2] < best[0]):
+                best = (fit[2], a, b)
+    if best:
+        leg["start"], leg["end"] = best[1], best[2]
+
+
+def live_look(call):
+    """Ask the 500-a-day service for the aircraft flying as `call`. Returns
+    its record (a dict) or None if nothing is flying under that callsign.
+    Also sets how long to wait before the next question, from the service's
+    own count of how many it will still answer today."""
+    feed()
+    resp = requests.get(LIVE_URL + call, headers={"User-Agent": GEOCODE_AGENT}, timeout=15)
+    try:
+        left, until = resp.headers.get("x-ratelimit-remaining"), resp.headers.get("x-ratelimit-reset")
+        try:  # spread what is left over the time until the count starts again
+            trip["gap"] = max(60, min(1800, int(until) // max(int(left) - 20, 1)))
+        except (TypeError, ValueError):
+            trip["gap"] = LOOK_GAP
+        if resp.status_code != 200:
+            raise RuntimeError("live lookup HTTP {}".format(resp.status_code))
+        answer = resp.json()
+    finally:
+        resp.close()
+    if isinstance(answer.get("now"), (int, float)):
+        clock_set(int(answer["now"] // 1000))
+    for found in answer.get("ac") or ():
+        if found.get("lat") is not None and found.get("lon") is not None:
+            return found
+    return None
+
+
+def leg_seen_live(leg, found, now):
+    """Take in a record from the 500-a-day service."""
+    ground = found.get("alt_baro") == "ground"
+    alt = None if ground else found.get("alt_baro")
+    speed = found.get("gs")
+    trips.sighting(
+        leg, now, (found["lat"], found["lon"]),
+        alt if isinstance(alt, (int, float)) else None,
+        None if speed is None else int(speed * 1.15078),  # it gives knots
+        found.get("track"), ground,
+    )  # fmt: skip
+    leg["hex"] = found.get("hex") or leg["hex"]
+
+
+def leg_seen_opensky(leg, now):
+    """Look for a flying leg's aircraft with OpenSky, in a box of 3 by 4
+    degrees around where it should be by now: a box that small costs one
+    credit (without a box it would be four). Returns True if it was there."""
+    at = trips.where(leg, now)
+    url = "{}?icao24={}&lamin={:.2f}&lomin={:.2f}&lamax={:.2f}&lomax={:.2f}".format(
+        STATES_URL, leg["hex"], at[0] - 1.5, at[1] - 2, at[0] + 1.5, at[1] + 2
+    )
+    for s in states_from(url):
+        if s[5] is None or s[6] is None:
+            continue
+        alt_m = s[7] if s[7] is not None else s[13]
+        trips.sighting(
+            leg, now, (s[6], s[5]),
+            None if alt_m is None else int(alt_m * 3.28084),
+            None if s[9] is None else int(s[9] * 2.23694),
+            s[10], bool(s[8]),
+        )  # fmt: skip
+        return True
+    trips.missed(leg, now)
+    return False
+
+
+def leg_over(leg):
+    """Find the name of what a flying leg is over, when it has moved on at
+    least 40 miles since that was last looked up: a state or region if there
+    is land below, else a sea from trips.SEAS."""
+    pos = leg["pos"]
+    if pos is None or (leg["over_at"] and trips.miles(leg["over_at"], pos) < 40):
+        return
+    leg["over_at"] = pos
+    found = _fetch(
+        "{}?lat={:.2f}&lon={:.2f}&zoom=5&format=jsonv2&accept-language=en".format(
+            OVER_URL, pos[0], pos[1]
+        )
+    )
+    name = found.get("name") if isinstance(found, dict) else None
+    leg["over"] = name or trips.sea(pos)
+
+
+def trips_watched():
+    """The legs worth looking for: each traveller's current leg, and the one
+    after it (if a display that was switched off missed a landing, the next
+    flight turning up shows that the one before is over)."""
+    out = []
+    for t in trip_list:
+        legs = t["legs"]
+        i = legs.index(trips.current(legs))
+        out.append((t, legs[i]))
+        if i + 1 < len(legs) and legs[i]["state"] == trips.WAITING:
+            out.append((t, legs[i + 1]))
+    return out
+
+
+def trips_look(now, with_opensky):
+    """One round of looking for the followed flights. At most one question to
+    each service: OpenSky (only `with_opensky`, in the trip view, where this
+    takes the place of the usual poll) for a leg that is flying, and the
+    500-a-day service, when its wait is over, for one that has to be found.
+    A service that does not answer is tried again next time; only OpenSky
+    saying "too many requests" is passed on, to be handled as for any poll."""
+    watched = trips_watched()
+    if not watched:
+        return
+    for _, leg in watched:  # routes first: cheap, and needed to make sense of the rest
+        if not leg.get("routed"):
+            try:
+                leg_route(leg)
+            except Exception as err:  # pylint: disable=broad-except
+                print("trip route lookup failed:", repr(err))
+            break  # one leg a round: each can take a few seconds
+    flying = [leg for _, leg in watched if leg["state"] == trips.FLYING and leg["hex"]]
+    if with_opensky and flying:
+        leg = flying[trip["turn"] % len(flying)]
+        try:
+            if leg_seen_opensky(leg, now):
+                leg_ends(leg)
+                leg_over(leg)
+        except RateLimited:
+            raise
+        except Exception as err:  # pylint: disable=broad-except
+            print("trip position lookup failed:", repr(err))
+    # A leg to find: waiting, lost, or flying but not answering to OpenSky.
+    wanted = [
+        (t, leg) for t, leg in watched
+        if leg["calls"] and leg["state"] != trips.LANDED
+        and (leg["state"] != trips.FLYING or not leg["hex"] or leg["misses"] >= 2 or not with_opensky)
+    ]  # fmt: skip
+    if wanted and time.monotonic() >= trip["look"]:
+        trip["look"] = time.monotonic() + trip["gap"]
+        t, leg = wanted[trip["turn"] % len(wanted)]
+        call = leg["call"] or leg["calls"][leg.get("try", 0) % len(leg["calls"])]
+        try:
+            found = live_look(call)
+            trip["look"] = time.monotonic() + trip["gap"]
+            was = leg["state"]
+            if found:
+                leg["call"] = call
+                leg_seen_live(leg, found, now)
+                if leg["state"] == trips.FLYING:
+                    if was != trips.FLYING:
+                        print("trip:", leg["flight"], "is in the air as", call)
+                        trip["took_off"] = was == trips.WAITING
+                        # a later leg in the air means the ones before are over
+                        for earlier in t["legs"][: t["legs"].index(leg)]:
+                            if earlier["state"] != trips.LANDED:
+                                earlier["state"], earlier["sure"] = trips.LANDED, False
+                    leg_ends(leg)
+                    leg_over(leg)
+            else:
+                leg["try"] = leg.get("try", 0) + 1  # another callsign next time
+                if leg["state"] == trips.FLYING and not with_opensky:
+                    trips.missed(leg, now)
+        except Exception as err:  # pylint: disable=broad-except
+            print("trip live lookup failed:", repr(err))
+    trip["turn"] += 1
+    for _, leg in watched:
+        if trips.settle(leg, now):
+            print("trip:", leg["flight"], "is taken to have landed")
+
+
+def trips_over(now):
+    """True when there is nothing left to follow: every traveller's last
+    flight landed a while ago, or the trips were entered long ago."""
+    if not trip_list:
+        return False
+    if trip["set"] is not None and now - trip["set"] > TRIPS_KEPT:
+        return True
+    for t in trip_list:
+        last = t["legs"][-1]
+        if last["state"] != trips.LANDED:
+            return False
+        if last["landed"] is None or now - last["landed"] < TRIPS_DONE:
+            return False
+    return True
+
+
+def trip_text(t, now):
+    """One traveller's state in a sentence, for the page and the console."""
+    leg = trips.current(t["legs"])
+    going = trips.progress(leg, now)
+    ends = "{} to {}".format(leg["start"][1] or leg["start"][0], leg["end"][1] or leg["end"][0]) if leg["start"] and leg["end"] else ""
+    who = (t["name"] + ": " if t["name"] else "") + leg["flight"] + (", " + ends if ends else "")
+    if leg["state"] == trips.FLYING:
+        text = "in the air" + (" over " + leg["over"] if leg["over"] else "")
+        if going:
+            left = trips.minutes_left(going[1], leg["mph"])
+            at = clock_text(later=int(left * 60)).replace(COLON, ":")
+            text += ", {} miles to go, landing {}".format(
+                int(going[1] + 0.5),
+                ("about " + at) if at else ("in about " + trips.hours(left).lower()),
+            )
+    elif leg["state"] == trips.LOST:
+        text = "out of range of the receivers; last seen {}".format(ago(now - leg["seen"]))
+    elif leg["state"] == trips.LANDED:
+        at = clock_text(later=leg["landed"] - now).replace(COLON, ":") if leg["landed"] else ""
+        text = "landed" + ("" if leg["sure"] else " (worked out, not seen)") + (" at " + at if at else "")
+    elif not leg["calls"] and leg.get("routed"):
+        text = "not found in any list of flights; check the number"
+    else:
+        text = "not in the air yet"
+        if leg["call"] or leg["calls"]:
+            text += " (looking for {})".format(leg["call"] or ", ".join(leg["calls"][:3]))
+    return who + ": " + text
+
+
+def trips_state():
+    """The followed flights for the page: a sentence for each traveller, and
+    for the map each aircraft that is in the air."""
+    now = uptime()
+    return [
+        {"text": trip_text(t, now), "state": trips.current(t["legs"])["state"]} for t in trip_list
+    ]
+
+
+def draw_trip():
+    """Draw the trip view: one traveller, the others in turn."""
+    global view_pages, view_up
+    view_pages = []
+    if not trip_list:
+        show_lines(
+            (
+                ("TRIP VIEW", HEAD_COLOUR),
+                ("NO FLIGHTS YET", TEXT_COLOUR),
+                ("ADD THEM AT", TEXT_COLOUR),
+                (LOCAL_NAME.upper(), FIGURE_COLOUR),
+                (".LOCAL", FIGURE_COLOUR),
+            )
+        )
+        view_up = True
+        return
+    now = uptime()
+    t = trip_list[trip["shown"] % len(trip_list)]
+    trip_view.update(
+        trips.card(t["name"], t["legs"], now, lambda later: clock_text(later=later), plain_caps, ARROW)
+    )
+    show_group(trip_view.group)
+    view_up = True
+
+
+def trip_step():
+    """Called every few seconds while the trip view is up: the fourth row
+    takes its turn, the aircraft is moved along, and with several travellers
+    the next one comes up after TRIP_TURN seconds."""
+    if trip_view.group.hidden or not trip_list:
+        return
+    now = uptime()
+    if len(trip_list) > 1 and now - trip["since"] >= TRIP_TURN:
+        trip["shown"] = (trip["shown"] + 1) % len(trip_list)
+        trip["since"] = now
+    draw_trip()
+    trip_view.tick()
+
+
+def trips_end():
+    """Stop following: the trips are over, or were taken off the page."""
+    global trip_list, TRIPS_TEXT, view, view_since
+    trip_list, TRIPS_TEXT = [], ""
+    if view == TRIP_VIEW:
+        view = trip["back"] if trip["back"] is not None else FLAG_VIEW
+        view_since = time.monotonic()
+    trip["back"] = None
+    print("trips: nothing left to follow")
+    save_choices()
+
+
+if TRIPS_TEXT:
+    trips_load(TRIPS_TEXT)
+
+
 # ---- updates
 UPDATE_EVERY = 24 * 3600  # seconds between looks for a new version
 UPDATE_RETRY = 3600  # seconds before another look when one failed
@@ -2148,13 +2653,19 @@ def fetch_states(lat, lon, radius_km):
     from a point. A box this small costs one credit however it is placed."""
     dlat = radius_km / 111.0
     dlon = radius_km / (111.0 * math.cos(math.radians(lat)))
-    url = "{}?lamin={:.4f}&lomin={:.4f}&lamax={:.4f}&lomax={:.4f}".format(
-        STATES_URL,
-        lat - dlat,
-        lon - dlon,
-        lat + dlat,
-        lon + dlon,
+    return states_from(
+        "{}?lamin={:.4f}&lomin={:.4f}&lamax={:.4f}&lomax={:.4f}".format(
+            STATES_URL,
+            lat - dlat,
+            lon - dlon,
+            lat + dlat,
+            lon + dlon,
+        )
     )
+
+
+def states_from(url):
+    """The state vectors OpenSky gives for `url`, a question about a box."""
     for attempt in range(2):
         headers = {}
         tok = get_token(force=(attempt == 1))
@@ -2313,8 +2824,10 @@ routes_off_until = None  # a time.monotonic() value while lookups are paused
 
 def route_stops(callsign):
     """The airports a flight number calls at, in order, each as its two
-    codes and the place it serves: [("RDU", "KRDU", "Raleigh/Durham"),
-    ("LAX", "KLAX", "Los Angeles")]. [] if the flight is not listed. This comes from the "VRS standing data", a list kept up to date
+    codes, the place it serves and where it is (latitude and longitude, None
+    if the list does not say): [("RDU", "KRDU", "Raleigh/Durham", 35.88,
+    -78.79), ("LAX", "KLAX", "Los Angeles", 33.94, -118.41)]. [] if the
+    flight is not listed. This comes from the "VRS standing data", a list kept up to date
     by volunteers. It is used for the airport view because it is right far
     more often than adsbdb's routes: of 16 flights watched landing at one
     airport, it named that airport for 10 and adsbdb for 1 of the 6 tried."""
@@ -2344,11 +2857,17 @@ def route_stops(callsign):
             try:
                 if resp.status_code == 200:
                     for place in resp.json().get("_airports") or ():
+                        try:
+                            lat, lon = float(place["lat"]), float(place["lon"])
+                        except (KeyError, TypeError, ValueError):  # missing, or not a number
+                            lat = lon = None
                         stops.append(
                             (
                                 place.get("iata") or "",
                                 place.get("icao") or "",
                                 (place.get("location") or "")[:24],
+                                lat,
+                                lon,
                             )
                         )
                 elif resp.status_code != 404:  # 404: the flight is not in the list
@@ -2840,6 +3359,7 @@ def home_page(wifi_open=False, note=""):
             '<details data-k="l" open><summary id="lh">Aircraft</summary>'
             '<div id="list" class="plist"></div></details></section>'.format(esc(web["now"])),
             display_form(),
+            trips_form(),
             colours_form(),
             settings_form(wifi_open, note),
             software_form(),
@@ -2854,6 +3374,7 @@ VIEW_LABELS = (
     ("Plane", "Nearest aircraft, drawn taking off, landing or cruising"),
     ("Airport", "What is landing and taking off at one airport"),
     ("Cities", "The same airport: where each flight is from or going"),
+    ("Trip", "Flights you follow by number, wherever they are"),
 )
 
 
@@ -2911,7 +3432,20 @@ def display_form():
         '<option value="0">Ground speed</option>'
         '<option value="1"{}>Airspeed (estimated)</option></select>'
         '<p class="hint">Airspeed is worked out from the wind at the aircraft\'s height.'
-        " On the display it is blue, ground speed violet.</p>"
+        " On the display it is blue, ground speed violet.</p>".format(" selected" if AIRSPEED else "")
+    )
+    # The details in turn: tick boxes without a name, so the page's script
+    # adds the ticked ones up and sends them as one number, "pg".
+    out.append('<fieldset id="pg"><legend>Details shown in turn</legend>')
+    for i, text in enumerate(DETAIL_NAMES):
+        out.append(
+            '<label><input type=checkbox value={}{}>{}</label>'.format(
+                1 << i, " checked" if DETAILS_SHOWN & (1 << i) else "", text
+            )
+        )
+    out.append(
+        '</fieldset><p class="hint">For the flag and plane views. Trip progress needs the'
+        " flight's route, which is not known for every flight.</p>"
         '<label for="a">Airport for the airport and cities views</label>'
         '<div class="row"><input id="a" name="airport" maxlength="4"'
         ' autocapitalize="characters" autocorrect="off" value="{}">'
@@ -2919,7 +3453,6 @@ def display_form():
         '<p class="hint">Its three-letter code, for example BWI. <span id="an">{}</span></p>'
         '<label for="tz">Time zone of the clock</label><select id="tz" name="tz">'
         '<option value="">Same as the home address</option>'.format(
-            " selected" if AIRSPEED else "",
             esc(AIRPORT["code"]) if AIRPORT else "",
             "Now watching {}.".format(esc(AIRPORT["name"])) if AIRPORT and AIRPORT.get("name") else "",
         )
@@ -2976,7 +3509,7 @@ def colours_form():
     out.append(
         "</style>" + fold("c", "Colors", False) + '<form method="post" action="/display" id="cf">'
     )
-    chosen = chosen_colours()  # a choice waiting for the restart shows as made
+    chosen = chosen_colours()  # the colours on the panel: a choice is applied at once
     for i, (key, _, _) in enumerate(COLOUR_ROLES):
         out.append('<fieldset class="sw"><legend>{}</legend>'.format(COLOUR_GROUPS[i]))
         for name, _ in TEXT_COLOURS:
@@ -2994,8 +3527,36 @@ def colours_form():
         '<input type="hidden" name="reset" value="1">'
         '<button type="submit" class="second">Reset to defaults</button>'
         '<p class="hint">Puts the colors, the seconds for each aircraft, the speed'
-        " shown and the two choices under the views back as they came. Wi-Fi, home address, time zone,"
+        " shown, the details shown and the two choices under the views back as they came. Wi-Fi, home address, time zone,"
         " view and airport are not touched.</p></form></details>".format(" ".join(chosen_colours(True)))
+    )
+    return "".join(out)
+
+
+def trips_form():
+    """The "Trips" card: the flights to follow, as typed, and how each
+    traveller is getting on (the page's script keeps that part up to date
+    from sky_json()). A link can bring the flights with it: see the script."""
+    typed = "\n".join(
+        part.replace(":", ": ").replace("+", " ") for part in TRIPS_TEXT.split(";") if part
+    )
+    out = [fold("t", "Trips", bool(TRIPS_TEXT)), '<div id="tl">']
+    for now in trips_state():
+        out.append("<p>{}</p>".format(esc(now["text"])))
+    out.append(
+        '</div><form method="post" action="/display" id="tf">'
+        '<label for="tt">Flights to follow</label>'
+        '<textarea id="tt" name="trips" rows="3" autocapitalize="characters"'
+        ' autocorrect="off" spellcheck="false">{}</textarea>'
+        '<p class="hint">One traveler a line: a name, a colon, then the flight numbers in'
+        " the order they are flown, as on the ticket. For example Aaron: AA1387 AA302."
+        " Empty the box to stop following.</p>"
+        '<button type="submit">Follow these flights</button>'
+        '<label class="plain opt"><input type="checkbox" id="ta"{}>'
+        "Switch to the trip view when a flight takes off</label>"
+        '<p class="hint" id="ts" aria-live="polite"></p></form></details>'.format(
+            esc(typed), " checked" if TRIP_AUTO else ""
+        )
     )
     return "".join(out)
 
@@ -3069,10 +3630,12 @@ def sky_json():
         "sp": STEP_PLANE,
         "sw": software_state(),  # for the "Software" card
         "as": AIRSPEED,  # the speeds are airspeeds where a row's last field says so
+        "pg": DETAILS_SHOWN,  # the details the flag and plane views show in turn
+        "trips": trips_state(),  # the travellers being followed, a sentence each
+        "ta": TRIP_AUTO,
         "tz": TIME_ZONE,  # the clock's time zone ("" for home's) and what it says
         "clock": clock_text().replace(COLON, ":"),
         "colours": COLOURS_RUNNING,  # the colours on the panel now, by name
-        "restart": restart_wanted,  # True until it restarts with new colours
     }
     if AIRPORT:
         data["airport"] = {
@@ -3080,7 +3643,24 @@ def sky_json():
             "lat": AIRPORT["lat"], "lon": AIRPORT["lon"],
         }  # fmt: skip
     rows = data["planes"]
-    if at_airport:
+    if view == TRIP_VIEW:
+        # The map goes to the first of the followed aircraft that is in the air.
+        now = uptime()
+        for t in trip_list:
+            leg = trips.current(t["legs"])
+            here = trips.where(leg, now)
+            if leg["state"] not in (trips.FLYING, trips.LOST) or here is None:
+                continue
+            if not rows:
+                data["centre"] = [round(here[0], 3), round(here[1], 3)]
+                data["km"], data["age"] = 150, now - leg["seen"]
+                data["about"] = trip_text(t, now)
+            rows.append([
+                t["name"] or leg["flight"], round(here[0], 4), round(here[1], 4), leg["alt"],
+                leg["mph"], None if leg["track"] is None else int(leg["track"]), 0, 2, "", "",
+                None, "", 0,
+            ])  # fmt: skip
+    elif at_airport:
         data["centre"] = [AIRPORT["lat"], AIRPORT["lon"]]
         data["km"] = AIRPORT_KM
         if airport_poll is not None and airport_poll[1] == AIRPORT["code"]:
@@ -3746,7 +4326,7 @@ def try_join(values):
         values["lat"], values["lon"] = place[0], place[1]
 
     # chosen with the UP button or on the page; False and 0 are choices too
-    for key in ("view", "airport", "cycle", "auto", "sf", "sp", "c1", "c2", "c3", "tz", "as"):
+    for key in ("view", "airport", "cycle", "auto", "sf", "sp", "c1", "c2", "c3", "tz", "as", "pg", "trips", "ta"):
         if saved.get(key) is not None:
             values[key] = saved[key]
     store_saved(values)
@@ -3830,6 +4410,12 @@ def save_choices():
     saved["sp"] = STEP_PLANE
     saved["tz"] = TIME_ZONE
     saved["as"] = AIRSPEED
+    saved["pg"] = DETAILS_SHOWN
+    saved["ta"] = TRIP_AUTO
+    if TRIPS_TEXT:
+        saved["trips"] = TRIPS_TEXT
+    else:
+        saved.pop("trips", None)
     if len(json.dumps(saved)) > 900:  # load_saved() refuses more than 1000
         print("choices not saved: no room")
         return False
@@ -3864,12 +4450,31 @@ def apply_display(fields):
     airport the airport view watches, the choices under the views, the
     colours, and "Reset to defaults". A field that is not in `fields` is left
     as it is: the page's script sometimes sends only the one that changed.
-    New colours only take effect at a restart, which is left to
-    track_flights(): restarting here, just after a poll, would make the
-    first poll after the restart come too soon after it."""
+    New colours, and those "Reset to defaults" gives, are put on the panel
+    at once (see use_colours())."""
     global AIRPORT, airport_poll, CYCLE, AUTO_MINUTES, STEP_FLAG, STEP_PLANE
-    global view_since, restart_wanted, poll_wanted, TIME_ZONE, clock_due, AIRSPEED
+    global view_since, poll_wanted, TIME_ZONE, clock_due, AIRSPEED, DETAILS_SHOWN
+    global TRIPS_TEXT, TRIP_AUTO, view
     web["note"] = ""
+    go = None  # a view to change to, whatever the form says
+    if fields.get("ta") in ("0", "1"):
+        TRIP_AUTO = fields["ta"] == "1"
+    if fields.get("trips") is not None:
+        found, wrong = trips.parse(fields["trips"])
+        text = trips.as_text(found)
+        if wrong:
+            web["note"] = wrong
+        elif len(text) > 160:
+            web["note"] = "That is more than the display can keep. Use shorter names."
+        elif text != TRIPS_TEXT:
+            if text:
+                TRIPS_TEXT = text
+                trips_load(text)
+                trip["back"] = None
+                go = "trip"  # just entered: show them
+                print("trips:", len(trip_list), "to follow")
+            else:
+                trips_end()
     step = fields.get("update")
     if step == "check":
         update_check(force=True)
@@ -3877,7 +4482,8 @@ def apply_display(fields):
         if step == "again":
             updater.forget()  # the version that failed gets another go
         if update_new() and not update_blocked():
-            # The install itself is left to track_flights(), like a restart.
+            # The install itself is left to track_flights(), which restarts
+            # the program only once OpenSky may be asked again.
             update["wanted"] = True
             update["note"] = ""
     asked = fields.get("tz")
@@ -3900,10 +4506,11 @@ def apply_display(fields):
                 web["note"] = "The time zone could not be looked up just now. Please try again."
     if fields.get("reset") == "1":
         # Forget the saved ones: what is left is settings.toml or the default.
-        for key in ("cycle", "auto", "sf", "sp", "c1", "c2", "c3", "as"):
+        for key in ("cycle", "auto", "sf", "sp", "c1", "c2", "c3", "as", "pg"):
             saved.pop(key, None)
         CYCLE, AUTO_MINUTES, STEP_FLAG, STEP_PLANE = view_choices()
         AIRSPEED = airspeed_choice()
+        DETAILS_SHOWN = details_choice()
         print("choices and colours back to their defaults")
     cycle = fields.get("cycle")
     if cycle in ("0", "1"):
@@ -3915,11 +4522,16 @@ def apply_display(fields):
     AUTO_MINUTES = whole_choice(fields.get("auto"), AUTO_CHOICES, AUTO_MINUTES)
     STEP_FLAG = whole_choice(fields.get("sf"), STEP_CHOICES, STEP_FLAG)
     STEP_PLANE = whole_choice(fields.get("sp"), STEP_CHOICES, STEP_PLANE)
+    # Shown from the next drawing on, which redraw() below does at once.
+    DETAILS_SHOWN = whole_choice(fields.get("pg"), range(32), DETAILS_SHOWN)
     colours = colour_names(fields, chosen_colours())
     if colours != chosen_colours():
         for (key, _, _), name in zip(COLOUR_ROLES, colours):
             saved[key] = name
         print("colours chosen:", colours)
+    if chosen_colours() != COLOURS_RUNNING:  # chosen, or put back by "Reset to defaults"
+        # Not drawn here: the view is drawn again below in any case.
+        use_colours(chosen_colours(), draw=False)
     view_since = time.monotonic()  # a choice by hand: the count starts again
     code = (fields.get("airport") or "").strip().upper()
     if code and (AIRPORT is None or code != AIRPORT["code"]):
@@ -3938,25 +4550,16 @@ def apply_display(fields):
             AIRPORT = found
             airport_poll = None  # the last poll was of the old airport
             print("airport:", found["code"])
-    name = fields.get("view")
+    name = go or fields.get("view")
     if name in VIEW_NAMES:
         set_view(VIEW_NAMES.index(name))
     elif view_up:
         redraw()
     print("view:", VIEW_NAMES[view])
-    stored = save_choices()
-    was = restart_wanted
-    # A restart is wanted while the colours chosen are not the ones on the
-    # panel. Choosing the ones on the panel again takes it back.
-    restart_wanted = stored and chosen_colours() != COLOURS_RUNNING
+    save_choices()
     if update["wanted"]:
         show("UPDATE", "STARTING", "SOON")
-        poll_wanted = True
-    elif restart_wanted:
-        show("NEW COLOURS", "RESTARTING", "SOON")
         poll_wanted = True  # so that wait_showing() returns as soon as it may
-    elif was:
-        redraw()  # the message about new colours is no longer true
     web["seq"] += 1  # the page watches this to learn that its change is done
 
 
@@ -3998,6 +4601,7 @@ def wait_showing(seconds, asked):
             return
         if not board_view.group.hidden:
             board_view.set_clock(clock_text())  # the minute may have changed
+        trip_step()  # the trip view, if it is up, moves on
         if turn_over(time.monotonic()):
             next_aircraft()  # this also puts up the first page of its bottom line
             i = 1
@@ -4016,16 +4620,18 @@ def wait_showing(seconds, asked):
 def track_flights():
     """Normal operation: find the aircraft in range, show them, wait, repeat."""
     global poll_wanted, view, view_since, on_trial
-    show("FLIGHT TRACKER", "STARTING", "WIFI...")
+    # The first screen names the version: after an update it shows at a
+    # glance that the new one is running.
+    show("FLIGHT TRACKER", "VERSION {}".format(SOFTWARE) if SOFTWARE else "STARTING", "WIFI...")
     asked = None  # when OpenSky was last asked for aircraft
     failures = 0  # downloads that failed in a row
     join_failures = 0  # attempts to join the Wi-Fi that failed in a row
 
     while True:
-        if restart_wanted or update["wanted"]:
-            # New colours (see apply_display()) or a new version to install.
-            # The program asks OpenSky as soon as it starts again, so first
-            # wait until that is allowed.
+        if update["wanted"]:
+            # A new version to install (see apply_display()). The program
+            # asks OpenSky as soon as it starts again, so first wait until
+            # that is allowed.
             if asked is not None:
                 pause(MIN_POLL_GAP - (time.monotonic() - asked))
             if update["wanted"]:
@@ -4033,9 +4639,6 @@ def track_flights():
                 update["wanted"] = False
                 if view_up:
                     redraw()
-            if restart_wanted:  # the page can take it back meanwhile
-                print("restarting with the new colours")
-                restart()
 
         try:
             connect()
@@ -4063,22 +4666,42 @@ def track_flights():
         # a write every minute for years would wear it out. So the view that
         # comes back after a restart is the one last chosen by hand.
         now = time.monotonic()
-        auto = auto_view_next(view, AUTO_MINUTES, view_since, now, AIRPORT is not None)
-        if auto is not None:
+        auto = auto_view_next(
+            view, AUTO_MINUTES, view_since, now, AIRPORT is not None, bool(trip_list)
+        )
+        if auto is not None and not (view == TRIP_VIEW and trip["back"] is not None):
             view, view_since = auto, now
             print("view (by itself):", VIEW_NAMES[view])
 
         update_check()  # once a day: is there a newer version? (Only looks.)
 
+        # The flights being followed: forgotten when they are over, looked
+        # for now and then while another view is up, and with TRIP_AUTO the
+        # view goes to them when one takes off (and back when they are over).
+        if trip_list:
+            if trips_over(uptime()):
+                trips_end()
+            elif view != TRIP_VIEW:
+                trips_look(uptime(), False)
+                if trip["took_off"] and TRIP_AUTO:
+                    trip["back"], view, view_since = view, TRIP_VIEW, now
+                    print("view (by itself): trip")
+            trip["took_off"] = False
+
         poll_wanted = False
+        if view == TRIP_VIEW and not trip_list:
+            redraw()  # says how to add flights
+            web["now"] = "Trip view: no flights to follow yet"
+            wait_showing(POLL_SECONDS, asked)
+            continue
         if view in AIRPORT_VIEWS and AIRPORT is None:
             redraw()  # says how to choose an airport
             web["now"] = "Airport view: no airport chosen yet"
             wait_showing(POLL_SECONDS, asked)
             continue
 
-        if view in AIRPORT_VIEWS:
-            clock_check()  # these views have a clock
+        if view in AIRPORT_VIEWS or view == TRIP_VIEW:
+            clock_check()  # these views show times of day
         if AIRSPEED:
             if view in AIRPORT_VIEWS:
                 winds_check(AIRPORT["lat"], AIRPORT["lon"])
@@ -4087,7 +4710,9 @@ def track_flights():
         flights = None  # stays None unless this poll is for the airport view
         try:
             asked = time.monotonic()
-            if view in AIRPORT_VIEWS:
+            if view == TRIP_VIEW:
+                trips_look(uptime(), True)  # in place of the usual poll
+            elif view in AIRPORT_VIEWS:
                 flights = airport_traffic()
             else:
                 planes = aircraft_in_range()
@@ -4117,6 +4742,15 @@ def track_flights():
             if updater.confirm():
                 print("update: version", SOFTWARE, "works; the old one is thrown away")
 
+        if view == TRIP_VIEW:
+            draw_trip()
+            log = "trip: " + " | ".join(t["text"] for t in trips_state())
+            print(log)
+            web["now"] = log[:200]
+            wait_showing(POLL_SECONDS, asked)
+            gc.collect()
+            continue
+
         if flights is not None:
             coming = sum(1 for f in flights if f["arriving"])
             log = "{}: {} arriving, {} departing".format(
@@ -4143,7 +4777,12 @@ def track_flights():
                 info["route"],
                 plane["dist_mi"],
                 compass(plane["bearing"]),
-                " / ".join("{} {}".format(p[0], p[2]).strip() for p in flight_pages(plane, info)),
+                # the trip pages only where they are shown: the route lookup they need
+                # is only for the aircraft the flag or plane view describes
+                " / ".join(
+                    page_words(p)
+                    for p in flight_pages(plane, info, view in (FLAG_VIEW, PLANE_VIEW))
+                ),
             )
             for letter, glyph in WIDE.items():
                 log = log.replace(glyph, letter)  # plain letters for the console
