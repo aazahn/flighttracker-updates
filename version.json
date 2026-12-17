@@ -1,17 +1,25 @@
 {
- "version": 6,
- "folder": "v6",
+ "version": 7,
+ "folder": "v7",
  "needs": 1,
- "notes": "Color changes now show at once, without the display restarting.",
- "date": "2026-12-05",
+ "notes": "New: a clock and the weather when no planes are near, a heads-up when the space station passes over, a choice of which planes to show, and an option to turn the screen off at night.",
+ "date": "2026-12-17",
  "files": {
   "code.py": [
-   191408,
-   "a2562a17570033ec5f9c09aa2635968e17f37c41a11a44a094aaeffa7929447c"
+   212549,
+   "a320f93e320893bb576b45149bfbadd006b356802f50bac71a91864bd2ed64bf"
   ],
   "updater.py": [
    11339,
    "8016655f8950bf8bc8bd6d17a724e16062823ef2308cb272097bdd686cc4d9e3"
+  ],
+  "around.py": [
+   6503,
+   "19bab7bbedcd5d71d0a73fe8b9d9cd3db1ece846df74511fd70bb2157c3be73b"
+  ],
+  "station.py": [
+   23091,
+   "877d6597901afb5302d75e9839b4f5242d784ed87e389e94cc084461dd3aaa54"
   ],
   "trips.py": [
    16085,
@@ -29,21 +37,29 @@
    10718,
    "247c3a892408ba6e741e973fe21aaa823406e91a7631a850cb14a0fb1825ca54"
   ],
+  "layout_quiet.py": [
+   8098,
+   "785ffdf53873186411dc2886d4fba6b115069d56b18ff341ac59526721c497a9"
+  ],
   "layout_radar.py": [
    5760,
    "fd870db694286b0b24697c2bf0336c77c8084c9cfcd80d25a16a1ea934879073"
+  ],
+  "layout_station.py": [
+   4997,
+   "b2c46d97dacb546481c01b948fbee93a27371f87d8fe65f5ad3e0f52522d3a48"
   ],
   "layout_trip.py": [
    3603,
    "57a4e27a91ae361eab2ceb8af5b80cf421eaa45a20e397da2fbdde320786cd4d"
   ],
   "www/page.js": [
-   22574,
-   "97579bc1455ff253616d673fa50b047c013eb95b101f9db3b6602f2d0cfdba9d"
+   24510,
+   "5f71ec23813f7c7493242bad8c8fffc884b2647a3a79fc85970ad28cf8869c6d"
   ],
   "www/page.css": [
-   6589,
-   "289258b29b32813f6bbd180161a96e8c75e150ac34f78df617d82857fab61866"
+   6640,
+   "057f89c7793a96c16b7d520a8eea0df13202f8fd6fb8aa90e2290da1a06295db"
   ],
   "fonts/tiny3x5.bdf": [
    10136,
@@ -54,5 +70,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "7f0031639076021656224839704a2d41b0a8a9b66712641562ed596b83ec106d"
+ "sig": "b3e53afb6ddb95a28309da0195c3b4cad024411b4465fab8a5b7be83be757b7f"
 }
