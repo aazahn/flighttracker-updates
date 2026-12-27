@@ -29,6 +29,12 @@ NORTH = ("#...#", "##..#", "#.#.#", "#..##", "#...#")
 
 
 class Radar:
+    text_x = TEXT_X  # for code.py: where the text beside the scope begins
+
+    def set_route(self, text):
+        """The route of the nearest aircraft, on the second line of the text."""
+        self.lines[1].text = text
+
     def __init__(self, ui):
         """`ui` supplies font (the 3x5 font) and colours (a dict by name)."""
         self.ui = ui

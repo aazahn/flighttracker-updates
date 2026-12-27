@@ -1,13 +1,13 @@
 {
- "version": 11,
- "folder": "v11",
+ "version": 12,
+ "folder": "v12",
  "needs": 1,
- "notes": "Routes are shown for flights that are sent a long way around, such as Florida to New York by way of Tennessee.",
+ "notes": "Night mode can now dim the screen instead of turning it off. The route next to the callsign can be shown as cities instead of airport codes, or both in turn (On the display, Route shown as). The height choice now takes effect as soon as you change it.",
  "date": "2026-12-26",
  "files": {
   "code.py": [
-   230912,
-   "0f10e7d8240f0b60e6c9adaef352e433ec992097bec1097cfa1ac85fe8d846d0"
+   237973,
+   "f9064ccdb4a103236e5361eb4674bc6b61f74806f9ede19441bf7718088ba593"
   ],
   "updater.py": [
    11339,
@@ -34,16 +34,16 @@
    "e39f81f3a1130020928dcb05f4e87dc496b76a30b777dd0a15a7ee3b257ba378"
   ],
   "layout_motion.py": [
-   11938,
-   "712c8291c8066b4bf6553b1e31b727e0a8085584409a837b15e84e2c53241696"
+   12494,
+   "6bb85917db60587e91af5715e26efceb0b9381187a931d933a48c0abe2dc8caa"
   ],
   "layout_quiet.py": [
    8098,
    "785ffdf53873186411dc2886d4fba6b115069d56b18ff341ac59526721c497a9"
   ],
   "layout_radar.py": [
-   5763,
-   "6e3ce8d69aeaca1713e6578da631e32eb1817a64fa81f48505449c936cd43b90"
+   5986,
+   "61b4c55717e33982084a38044c7791c154cab22de2c020d8c1b4273f3f3f046c"
   ],
   "layout_station.py": [
    4997,
@@ -54,8 +54,8 @@
    "57a4e27a91ae361eab2ceb8af5b80cf421eaa45a20e397da2fbdde320786cd4d"
   ],
   "www/page.js": [
-   27289,
-   "4ed274ab339e37508592b807a542f432533e0b226391e168fc8592fa781ed68e"
+   27333,
+   "0495591f2f3b369aa438255534a996366e231d8fa35910c9ba98ef135215749c"
   ],
   "www/page.css": [
    6640,
@@ -70,5 +70,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "030577bae839c6488a6f9145c773216827f4249b167a3f47d8a342142b7a6661"
+ "sig": "afd7f7c6736757dd2d0b5ced25af4ab55319d543e7426255db715407878b5535"
 }
