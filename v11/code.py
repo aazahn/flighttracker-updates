@@ -309,12 +309,18 @@ LOWEST, HIGHEST, KINDS, NIGHT, NIGHT_FROM, NIGHT_TO, STATION = extra_choices()
 # same key, which is in settings.toml here and on the computer that makes the
 # releases, and nowhere else. Without a key the display never updates itself.
 # Nothing is ever installed by itself: the display looks for a new version
-# once a day so that its page can say there is one, and installs it only
+# every six hours so that its page can say there is one, and installs it only
 # when "Install" is pressed there.
 UPDATE_URL = os.getenv("UPDATE_URL") or (
     "https://raw.githubusercontent.com/aazahn/flighttracker-updates/main"
 )
 UPDATE_KEY = os.getenv("UPDATE_KEY") or ""
+# A small page, published beside the releases, that the "Home" card of the
+# display's page sends a phone to, to learn where the phone is. A browser
+# only says so to a page fetched over https, which the display's own page is
+# not. That page sends the phone back here with the position after the "#"
+# of the address, where www/page.js reads it (see pages/here.html).
+PHONE_PAGE = os.getenv("PHONE_PAGE") or "https://aazahn.github.io/flighttracker-updates/here.html"
 SOFTWARE = updater.installed()["version"]  # the version running; 0 if never released
 
 CLIENT_ID = os.getenv("OPENSKY_CLIENT_ID")
@@ -1547,10 +1553,12 @@ def journey(plane, info=None):
     after them, if `info` is given, from what adsbdb says (see lookup()),
     which is right less often. Of the legs that fit, the one that takes the
     aircraft least out of its way wins, counting a leg that had to be turned
-    round as 40 miles worse and one from adsbdb as 60 miles worse. A leg
-    that would have the aircraft more than an eighth of the distance and 40
-    miles out of its way is not believed at all: better no route on the
-    panel than a wrong one.
+    round as 40 miles worse and one from adsbdb as 60 miles worse. Flights
+    are often sent a long way round (Florida to New York by way of
+    Tennessee, to keep clear of weather or of the busy coast), so a leg
+    from the route list may be as far off the straight way as
+    trips.along() allows. One from adsbdb is only believed within an eighth
+    of the distance and 40 miles: better no route than a wrong one.
     This asks the route list the first time a flight number is seen, so it
     is only for the aircraft the panel describes."""
     here = (plane.get("lat"), plane.get("lon"))
@@ -1562,10 +1570,11 @@ def journey(plane, info=None):
         print("route lookup failed:", repr(err))
         stops = []
     legs = [(a, b, 0) for a, b in zip(stops, stops[1:])]  # first to second, second to third...
+    listed = len(legs)  # those after these are adsbdb's
     if info and info.get("ends"):
         legs.append((info["ends"][0], info["ends"][1], 60))
     best, best_score = None, None
-    for a, b, score in legs:
+    for i, (a, b, score) in enumerate(legs):
         if a[3] is None or b[3] is None:
             continue
         start, end = (a[3], a[4]), (b[3], b[4])
@@ -1577,8 +1586,8 @@ def journey(plane, info=None):
             a, b, part = b, a, 1 - part  # it is on the way back
             score += 40
         detour = trips.miles(start, here) + fits[1] - fits[2]  # how far out of its way
-        if detour > fits[2] * 0.12 + 40:
-            continue  # too far off the straight way to be believed
+        if i >= listed and detour > fits[2] * 0.12 + 40:
+            continue  # too far off the straight way for this source to be believed
         score += detour
         if best is None or score < best_score:
             best, best_score = (a, b, part), score
@@ -2746,7 +2755,7 @@ if TRIPS_TEXT:
 
 
 # ---- updates
-UPDATE_EVERY = 24 * 3600  # seconds between looks for a new version
+UPDATE_EVERY = 6 * 3600  # seconds between looks for a new version
 UPDATE_RETRY = 3600  # seconds before another look when one failed
 # latest: the newest release list fetched (and checked), or None
 # checked: when that was, as a time.monotonic() value
@@ -2770,7 +2779,7 @@ def update_blocked():
 
 
 def update_check(force=False):
-    """Look for a new version, once a day (or now, with `force`). Only a
+    """Look for a new version, every six hours (or now, with `force`). Only a
     release list that is complete and signed with this display's key is
     kept; anything else is as good as no answer."""
     now = time.monotonic()
@@ -4288,8 +4297,14 @@ def software_form():
         '<button type="submit" name="update" id="ub" value="{}"{}>{}</button>'.format(
             now["act"], "" if now["act"] else " hidden", esc(now["label"])
         ),
-        '<p class="hint">The display looks for a new version once a day. Nothing is'
-        " installed until you press Install.</p>"
+        # Once a newer version is known the button above installs it. This
+        # one looks again: there may be a newer one still.
+        '<button type="button" class="second" id="uc"{}>Check again</button>'.format(
+            "" if now["act"] in ("install", "again") else " hidden"
+        ),
+        '<p class="hint">The display looks for a new version every six hours, and'
+        " whenever you press Check. Nothing is installed until you press Install,"
+        " which always installs the newest version.</p>"
         '<p class="hint" id="us" aria-live="polite"></p></form></details>',
     ]
     return "".join(out)
@@ -4430,11 +4445,12 @@ def home_form():
         '<p class="hint">Street, town and state, for example 1600 Pennsylvania'
         " Ave NW, Washington DC. Latitude and longitude also work, typed or"
         " pasted from a maps or compass app, for example 38.8977, -77.0365.</p>"
+        '<p><a id="ph" href="{}">Use this phone\'s location</a></p>'
         '<label for="r">How far to look for aircraft, in km</label>'
         '<input id="r" name="radius" inputmode="decimal" value="{}">'
         '<button type="submit">Save home</button>'
         '<p class="hint" id="hs" aria-live="polite"></p></form></details>'.format(
-            esc(place_text()), esc(radius_text())
+            esc(place_text()), esc(PHONE_PAGE), esc(radius_text())
         )
     )
     return "".join(out)
@@ -5198,6 +5214,10 @@ def apply_display(fields):
     elif step in ("install", "again"):
         if step == "again":
             updater.forget()  # the version that failed gets another go
+        # Look once more first: the version the page offered may have been
+        # found hours ago, and a newer one published since. The newest is
+        # what gets installed. If the look fails, the one already known is.
+        update_check(force=True)
         if update_new() and not update_blocked():
             # The install itself is left to track_flights(), which restarts
             # the program only once OpenSky may be asked again.
@@ -5551,7 +5571,7 @@ def track_flights():
             view, view_since = auto, now
             print("view (by itself):", VIEW_NAMES[view])
 
-        update_check()  # once a day: is there a newer version? (Only looks.)
+        update_check()  # every six hours: is there a newer version? (Only looks.)
 
         # The flights being followed: forgotten when they are over, looked
         # for now and then while another view is up, and with TRIP_AUTO the

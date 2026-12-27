@@ -452,9 +452,19 @@
       say("", "hint", "us");
     }
     $("ub").hidden = !s.act || !!uwait;
+    if ($("uc")) $("uc").hidden = (s.act !== "install" && s.act !== "again") || !!uwait;
   }
 
   if (uf && !window.DEMO) {
+    if ($("uc")) $("uc").onclick = function () { // look again, though a new version is already known
+      if (!sky) return;
+      ucheck = sky.seq;
+      say("Checking…", "hint", "us");
+      toDisplay("update=check").catch(function () {
+        ucheck = null;
+        say(NO_ANSWER, "err", "us");
+      });
+    };
     uf.onsubmit = function (e) {
       e.preventDefault();
       var act = $("ub").value;
@@ -616,6 +626,22 @@
       hwait = null;
       say(SLOW, "err", "hs");
     }, 3000);
+  }
+
+  // ---- this phone's location for the "Home" card. A page fetched over plain
+  // http, as this one is, is not told where the phone is. So the link goes
+  // to a small https page that asks the phone and comes back here with the
+  // position after the "#" of the address, which stays in the browser.
+  var ph = $("ph");
+  if (ph && !window.DEMO) ph.href = ph.href.split("#")[0] + "#back=" + encodeURIComponent(location.origin + "/");
+  var here = /^#home=(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)$/.exec(location.hash);
+  if (here && hf) {
+    $("l").value = here[1] + ", " + here[2];
+    hf.parentNode.setAttribute("data-stay", "");
+    hf.parentNode.open = true;
+    say("Your phone's location is filled in. Press Save home to use it.", "ok", "hs");
+    try { history.replaceState(null, "", location.pathname); } catch (e) { /* it stays in the address */ }
+    setTimeout(function () { hf.scrollIntoView(); }, 300);
   }
 
   // ---- cards that fold away: each phone remembers which it left open.
