@@ -1,13 +1,13 @@
 {
- "version": 14,
- "folder": "v14",
+ "version": 15,
+ "folder": "v15",
  "needs": 1,
- "notes": "Tap an aircraft on the map or in the list on the display's page to show that one on the display. It stays until it flies out of range, or until you tap it again.",
+ "notes": "Tap an aircraft on the map or in the list on the display's page to show that one on the display. It stays until it flies out of range, or until you tap it again. This version makes that more reliable.",
  "date": "2026-12-27",
  "files": {
   "code.py": [
-   241857,
-   "385769e6b1750f5deadca258c7627a90cbedf037defdb7e938d56d7a65f9c93f"
+   243075,
+   "389983f62fa943f2d59a74a3688f237bfaf22960f1398ca8091d7dab4515a843"
   ],
   "updater.py": [
    11339,
@@ -70,5 +70,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "f082bb82da9c00fc477c6fb114391424a6231873f7746dd3d76520653714c46f"
+ "sig": "61692aa00e20814bc70b345379eeb32d991e032134d762b94dea07bf6be06f19"
 }

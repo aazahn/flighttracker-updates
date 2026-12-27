@@ -1869,8 +1869,43 @@ poll_wanted = False  # the view on the panel is waiting for a poll of its kind
 #   icao   its icao24, or None when there is no aircraft to describe
 #   info   what lookup() found about it, or None if not looked up yet
 #   since  when its turn began, as a time.monotonic() value
+#   pin    the icao24 of an aircraft tapped on the display's page, or None.
+#          While it is in range it is the one described, in every view of the
+#          sky around home, whatever CYCLE says. It is let go when it is
+#          tapped again, or when it has been out of range for PIN_GONE
+#          seconds (one poll can miss an aircraft that is still there).
+#   seen   when the pinned aircraft was last in a poll
+#   due    True from a tap on the page until the panel shows what it asked for
 STEP_MAX = 5
-turn = {"index": 0, "icao": None, "info": None, "since": 0.0}
+PIN_GONE = 120
+turn = {"index": 0, "icao": None, "info": None, "since": 0.0, "pin": None, "seen": 0.0, "due": False}
+
+
+def pinned(planes):
+    """Where the aircraft chosen on the page is in `planes`, or None if none
+    is chosen or it is not there. Lets go of one that stays away."""
+    if turn["pin"] is None:
+        return None
+    now = time.monotonic()
+    for i, plane in enumerate(planes):
+        if plane["icao24"] == turn["pin"]:
+            turn["seen"] = now
+            return i
+    if now - turn["seen"] > PIN_GONE:
+        print("the chosen aircraft has gone")
+        turn["pin"] = None
+    return None
+
+
+def pick_aircraft(icao):
+    """The page's choice of the aircraft to describe: its icao24, or "none"
+    to go back to the nearest (or to taking turns). Anything that is not an
+    aircraft of the last poll chooses none."""
+    icao = icao.strip().lower()
+    known = home_poll is not None and any(p["icao24"] == icao for p in home_poll[1])
+    turn["pin"], turn["seen"] = (icao if known else None), time.monotonic()
+    turn["due"] = True  # wait_showing() draws it: see show_chosen()
+    print("chosen on the page:", "one aircraft" if known else "none")
 
 
 def step_seconds():
@@ -1969,6 +2004,8 @@ def turn_over(now):
     another one to show (wait_showing() asks this between pages)."""
     if not (cycling() and view_up and home_poll and turn["icao"] is not None):
         return False
+    if turn["icao"] == turn["pin"]:
+        return False  # chosen on the page: it stays
     if min(len(home_poll[1]), STEP_MAX) < 2:
         return False  # only one aircraft: it just stays on the panel
     # Half a second early, as pages are counted in steps of PAGE_SECONDS that
@@ -1981,6 +2018,24 @@ def next_aircraft():
     planes = home_poll[1]
     take_turn(planes, next_turn(planes, turn["icao"]))
     draw_described()
+
+
+def show_chosen():
+    """After a tap on the page: describe the aircraft chosen there, or the
+    nearest again, from the last poll. wait_showing() calls this, as it does
+    next_aircraft(), and the web page's own code does not: an aircraft looked
+    up from that deep inside the program ran out of room for the calls within
+    calls ("pystack exhausted")."""
+    global home_poll
+    turn["due"] = False
+    if not (view_up and home_poll and home_poll[1] and view in (FLAG_VIEW, RADAR_VIEW, PLANE_VIEW)):
+        return
+    planes = home_poll[1]
+    chosen = pinned(planes) or 0
+    take_turn(planes, chosen)  # looked up here, so that redraw() need not
+    if chosen == 0:
+        home_poll = (home_poll[0], planes, turn["info"])  # what is known of the nearest
+    redraw()
 
 
 def auto_view_next(index, minutes, since, now, have_airport, have_trips=False):
@@ -2095,12 +2150,16 @@ def draw_view(planes, info, when=None, again=False):
     `again` is True when redraw() draws the same poll once more: the
     aircraft that was being described is then put back."""
     global home_poll, view_pages, view_up
-    if planes and info is None and not cycling():
+    chosen = pinned(planes)  # the one tapped on the page, if it is here
+    turn["due"] = False  # whatever was asked for there is drawn now
+    if planes and info is None and not cycling() and chosen is None:
         info = details(planes[0])  # the nearest is the one described
     home_poll = (when or time.monotonic(), planes, info)
     view_pages = []
     if not planes:
         turn["icao"] = None
+    elif chosen is not None:
+        take_turn(planes, chosen, info if chosen == 0 else None)
     elif not cycling():
         take_turn(planes, 0, info)
     else:
@@ -2118,8 +2177,9 @@ def draw_view(planes, info, when=None, again=False):
         else:
             take_turn(planes, next_turn(planes, turn["icao"]))
     if view == RADAR_VIEW:
-        radar.update(planes, "", RADIUS_KM)
-        put_route(info if planes and info else None, WIDTH - radar.text_x, radar.set_route)
+        # the one described: the nearest, or the one chosen on the page
+        radar.update(planes, "", RADIUS_KM, turn["index"] if planes else 0)
+        put_route(turn["info"] if planes else None, WIDTH - radar.text_x, radar.set_route)
         show_group(radar.group)
     elif not planes:
         draw_quiet()
@@ -4161,7 +4221,10 @@ def home_page(wifi_open=False, note=""):
             '<p class="sub" id="sub"></p>'
             '<div id="map" class="map" hidden></div>'
             '<details data-k="l" open><summary id="lh">Aircraft</summary>'
-            '<div id="list" class="plist"></div></details></section>'.format(esc(web["now"])),
+            '<div id="list" class="plist"></div>'
+            '<p class="hint" id="ph2">Tap an aircraft to show it on the display. It stays'
+            " until it flies out of range, or until you tap it again.</p>"
+            "</details></section>".format(esc(web["now"])),
             display_form(),
             trips_form(),
             more_form(),
@@ -4487,6 +4550,7 @@ def sky_row(p, mark, kind=""):
         p.get("mins"),
         (p.get("at") or "").replace(COLON, ":"),
         1 if air else 0,
+        p.get("icao24") or "",  # what the page sends back to choose this one
     ]
 
 
@@ -4499,6 +4563,7 @@ def sky_json():
     data = {
         "view": VIEW_NAMES[view],
         "seq": web["seq"],
+        "pin": turn["pin"] or "",  # the aircraft chosen on the page, if any
         "note": web["note"],
         "home": [HOME_LAT, HOME_LON],
         "hs": HOME_SET,  # False until the display has been told where it is
@@ -5002,16 +5067,45 @@ def announce_name():
             web["names"] = False  # do not try again on every pass
 
 
+# The radio has room for eight connections at a time, and the page needs two of
+# them: one to listen on and one to answer a phone on. Every service the
+# program asks keeps its connection open for the next question, and the library
+# only closes idle ones when it cannot open another for itself. With a dozen
+# services they took every place over a day or two, and from then on the
+# display dropped each phone that called, while it went on showing flights.
+SOCKETS_KEPT = 4  # connections to services left open; the idle ones go past this
+sockets = {"works": True}
+
+
+def spare_sockets(kept=SOCKETS_KEPT):
+    """Close the idle connections to services once more than `kept` are open,
+    so that there is always room to answer a phone. One that is in use (a
+    download under way) is left alone; a closed one is simply opened again
+    the next time its service is asked, which costs a second or two."""
+    if not sockets["works"]:
+        return
+    try:
+        manager = adafruit_connection_manager.get_connection_manager(pool)
+        if manager.managed_socket_count > kept:
+            manager._free_sockets()  # pylint: disable=protected-access
+    except Exception as err:  # pylint: disable=broad-except
+        print("connections not closed:", repr(err))
+        sockets["works"] = False  # not on every turn of the loop
+
+
 def web_tick():
     """Normal operation's share of the web page: answer one request if there
     is one, and act on settings sent from the page."""
     if web["server"] is None:
         return
+    spare_sockets()
     try:
         web["server"].poll()
     except Exception as err:  # pylint: disable=broad-except
         # Only the kind of error: its text can hold what the phone sent.
         print("web page error:", type(err).__name__)
+        if isinstance(err, OSError):
+            spare_sockets(0)  # no place left to answer on, most likely: make some
     if web["display"] and not setup["active"]:
         fields, web["display"] = web["display"], None
         apply_display(fields)
@@ -5343,8 +5437,11 @@ def apply_display(fields):
     global ROUTE_SHOWN
     global TRIPS_TEXT, TRIP_AUTO, view
     global LOWEST, HIGHEST, KINDS, NIGHT, NIGHT_FROM, NIGHT_TO, STATION
-    web["note"] = ""
     wake(60)  # someone is at the page: let them see what they change
+    if "show" in fields:  # a tap on an aircraft: nothing to save, no other choice sent
+        pick_aircraft(fields["show"])
+        return
+    web["note"] = ""
     go = None  # a view to change to, whatever the form says
     if fields.get("ta") in ("0", "1"):
         TRIP_AUTO = fields["ta"] == "1"
@@ -5535,7 +5632,7 @@ def apply_home(fields):
                     )
             # What was fetched for the old place no longer holds.
             home_poll, kinds_due = None, 0
-            turn["icao"] = None
+            turn["icao"] = turn["pin"] = None
             weather["due"], weather["now"] = 0, None
             iss["search"], iss["next"], iss["again"] = None, None, 0
             if not TIME_ZONE:  # the clock goes by home's time zone
@@ -5607,14 +5704,18 @@ def trial_passed():
             print("update: version", SOFTWARE, "works; the old one is thrown away")
 
 
-def pause(seconds):
+def pause(seconds, early=False):
     """Like time.sleep(), but the web page keeps answering, the animated view
     keeps moving and the buttons are watched: a tap of UP changes the view,
-    holding UP starts setup mode, a press of DOWN shows the address."""
+    holding UP starts setup mode, a press of DOWN shows the address. With
+    `early` it ends as soon as an aircraft is tapped on the page, for
+    wait_showing() to show it."""
     end = time.monotonic() + seconds
     while True:
         feed()
         web_tick()
+        if early and turn["due"]:
+            return
         up_held, down_pressed, up_tapped = read_buttons()
         if up_held:
             setup_mode("UP button held")
@@ -5653,7 +5754,10 @@ def wait_showing(seconds, asked):
         trip_step()  # the trip view, if it is up, moves on
         if not quiet_view.group.hidden and quiet_clock():
             quiet_view.tick()
-        if turn_over(time.monotonic()):
+        if turn["due"]:
+            show_chosen()  # an aircraft was tapped on the page
+            i = 1
+        elif turn_over(time.monotonic()):
             next_aircraft()  # this also puts up the first page of its bottom line
             i = 1
         elif view_pages:
@@ -5665,7 +5769,7 @@ def wait_showing(seconds, asked):
             # wake up when this aircraft's turn ends, which is not always on
             # a page boundary (5 seconds each, say)
             wait = min(wait, left)
-        pause(wait)
+        pause(wait, True)
 
 
 def track_flights():

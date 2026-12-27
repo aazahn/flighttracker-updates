@@ -19,13 +19,14 @@
   // an aircraft seen from above, nose up, about 18 px long
   var SHAPE = "M0-9L1.6-6V-2L9 3V5L1.6 2.5V6.5L4 8.5V9.5L0 8.5L-4 9.5V8.5L-1.6 6.5V2.5L-9 5V3L-1.6-2V-6Z";
   // What each aircraft in sky.planes holds, by position:
-  var NAME = 0, LAT = 1, LON = 2, ALT = 3, MPH = 4, TRACK = 5, CLIMB = 6, MARK = 7, KIND = 8, OTHER = 9, MINS = 10, AT = 11, AIR = 12;
+  var NAME = 0, LAT = 1, LON = 2, ALT = 3, MPH = 4, TRACK = 5, CLIMB = 6, MARK = 7, KIND = 8, OTHER = 9, MINS = 10, AT = 11, AIR = 12, ICAO = 13;
   var STALE = 150; // seconds after which positions are too old to trust
 
   var sky = window.DEMO || null; // the display's last answer
   var got = Date.now(); // when it arrived
   var misses = 0; // requests in a row that got no answer
   var picked = null; // name of the aircraft tapped on the map or in the list
+  var pickedAt = 0; // when: for a moment the display does not know of it yet
   var frame = ""; // which map background is in place
   var spots = []; // where each aircraft was last drawn: [x, y, name]
   var waiting = null; // a change was sent: the display's change counter before it
@@ -199,7 +200,8 @@
       name.textContent = p[NAME];
       if (p[MARK] === 2) {
         var tag = document.createElement("i");
-        tag.textContent = sky.view === "radar" ? "details shown" : "on the display";
+        tag.textContent = (sky.view === "radar" ? "details shown" : "on the display") +
+          (sky.pin && sky.pin === p[ICAO] ? ", your pick" : "");
         name.appendChild(tag);
       }
       tail.textContent = describe(p);
@@ -242,10 +244,29 @@
 
   function show() { status(); draw(); list(); }
 
+  function skyViews() { // the views of the sky around home: there a tap chooses for the display
+    return sky && (sky.view === "flag" || sky.view === "plane" || sky.view === "radar");
+  }
+
+  // A tap marks an aircraft here and, in the views of the sky around home,
+  // makes it the one the display describes. A second tap lets it go.
   function pick(name) {
     picked = picked === name ? null : name;
     draw();
     list();
+    if (window.DEMO || !skyViews()) return;
+    var row = sky.planes.filter(function (p) { return p[NAME] === name; })[0];
+    if (!row || !row[ICAO]) return;
+    pickedAt = Date.now();
+    toDisplay("show=" + (picked ? row[ICAO] : "none")).then(function () { setTimeout(load, 700); }, function () {});
+  }
+
+  // The display's own word on which aircraft is chosen: it lets go of one
+  // that has flown away, and another phone may have chosen too.
+  function pinned() {
+    if (!skyViews() || Date.now() - pickedAt < 4000) return;
+    var row = sky.pin ? sky.planes.filter(function (p) { return p[ICAO] === sky.pin; })[0] : null;
+    picked = row ? row[NAME] : null;
   }
 
   // A tap on the map picks the nearest aircraft within a finger's width.
@@ -266,7 +287,7 @@
     if (document.hidden) return;
     fetch("/sky.json", { cache: "no-store" })
       .then(function (r) { return r.json(); })
-      .then(function (d) { sky = d; got = Date.now(); misses = 0; sync(); show(); watch(); software(); tripList(); more(); home(); })
+      .then(function (d) { sky = d; got = Date.now(); misses = 0; pinned(); sync(); show(); watch(); software(); tripList(); more(); home(); })
       .catch(function () { misses++; status(); });
   }
 
