@@ -310,6 +310,7 @@
       if ($("sp") && sky.sp) $("sp").value = sky.sp;
       if ($("sd") && sky.as != null) $("sd").value = sky.as ? "1" : "0";
       if ($("ah") && sky.ag != null) $("ah").value = sky.ag ? "1" : "0";
+      if ($("rs") && sky.rt != null) $("rs").value = String(sky.rt);
       if ($("pg")) ticks().forEach(function (b) { b.checked = sky.pg & b.value; });
       if (tz && sky.tz != null) { zone(sky.tz, sky.tz); tz.value = sky.tz; }
       return;
@@ -364,7 +365,7 @@
   // guess what a missing field means.
   function choices() {
     var out = "&cycle=" + ($("cy") && $("cy").checked ? 1 : 0);
-    ["au", "sf", "sp", "sd", "ah"].forEach(function (id) { if ($(id)) out += "&" + $(id).name + "=" + $(id).value; });
+    ["au", "sf", "sp", "sd", "ah", "rs"].forEach(function (id) { if ($(id)) out += "&" + $(id).name + "=" + $(id).value; });
     if ($("pg")) out += "&pg=" + ticks().reduce(function (n, b) { return b.checked ? n + +b.value : n; }, 0);
     return out;
   }
@@ -372,7 +373,7 @@
   if (form && !window.DEMO) {
     form.addEventListener("change", function (e) {
       if (e.target.name === "view") send("view=" + e.target.value, "Changing the view…");
-      else if (/^(cy|au|sf|sp|sd)$/.test(e.target.id) || e.target.closest("#pg")) send(choices().slice(1), "One moment…");
+      else if (/^(cy|au|sf|sp|sd|ah|rs)$/.test(e.target.id) || e.target.closest("#pg")) send(choices().slice(1), "One moment…");
       else if (e.target === tz) send("tz=" + encodeURIComponent(tz.value), "Setting the clock…");
     });
     form.addEventListener("submit", function (e) {
@@ -557,8 +558,7 @@
       else say("Done.", "ok", msay);
     }
     kindTicks().forEach(function (b) { b.checked = sky.kd & b.value; });
-    ["lo", "hi", "n1", "n2"].forEach(function (id) { $(id).value = String(sky[id]); });
-    $("nt").checked = !!sky.nt;
+    ["lo", "hi", "n1", "n2", "nt"].forEach(function (id) { $(id).value = String(+sky[id]); });
     $("is").checked = !!sky.is;
   }
 
@@ -580,7 +580,7 @@
         "&lo=" + $("lo").value + "&hi=" + $("hi").value, "ps");
     });
     nf.addEventListener("change", function () {
-      moreSend("nt=" + ($("nt").checked ? 1 : 0) + "&n1=" + $("n1").value + "&n2=" + $("n2").value +
+      moreSend("nt=" + $("nt").value + "&n1=" + $("n1").value + "&n2=" + $("n2").value +
         "&is=" + ($("is").checked ? 1 : 0), "ns");
     });
     setInterval(function () {

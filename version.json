@@ -1,13 +1,13 @@
 {
- "version": 12,
- "folder": "v12",
+ "version": 13,
+ "folder": "v13",
  "needs": 1,
- "notes": "Night mode can now dim the screen instead of turning it off. The route next to the callsign can be shown as cities instead of airport codes, or both in turn (On the display, Route shown as). The height choice now takes effect as soon as you change it.",
+ "notes": "Fixes the display's page not opening after the display has been running for a day or two. If the page will not open now, unplug the display, plug it back in, and install this version.",
  "date": "2026-12-26",
  "files": {
   "code.py": [
-   237973,
-   "f9064ccdb4a103236e5361eb4674bc6b61f74806f9ede19441bf7718088ba593"
+   239448,
+   "3a6b4cf4f7b53e02c4749315a6128da94418862c58f7074f4db6fa34b5d26203"
   ],
   "updater.py": [
    11339,
@@ -70,5 +70,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "afd7f7c6736757dd2d0b5ced25af4ab55319d543e7426255db715407878b5535"
+ "sig": "46bf80828553ed9c055ef700793a52e22f94ba8e918b897188e3cde957d420fd"
 }
