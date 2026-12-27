@@ -1,13 +1,13 @@
 {
- "version": 13,
- "folder": "v13",
+ "version": 14,
+ "folder": "v14",
  "needs": 1,
- "notes": "Fixes the display's page not opening after the display has been running for a day or two. If the page will not open now, unplug the display, plug it back in, and install this version.",
- "date": "2026-12-26",
+ "notes": "Tap an aircraft on the map or in the list on the display's page to show that one on the display. It stays until it flies out of range, or until you tap it again.",
+ "date": "2026-12-27",
  "files": {
   "code.py": [
-   239448,
-   "3a6b4cf4f7b53e02c4749315a6128da94418862c58f7074f4db6fa34b5d26203"
+   241857,
+   "385769e6b1750f5deadca258c7627a90cbedf037defdb7e938d56d7a65f9c93f"
   ],
   "updater.py": [
    11339,
@@ -42,8 +42,8 @@
    "785ffdf53873186411dc2886d4fba6b115069d56b18ff341ac59526721c497a9"
   ],
   "layout_radar.py": [
-   5986,
-   "61b4c55717e33982084a38044c7791c154cab22de2c020d8c1b4273f3f3f046c"
+   6340,
+   "470efa8f27207f53b821a3e6f127b25b0b41360a841033875ea787448877ff87"
   ],
   "layout_station.py": [
    4997,
@@ -54,8 +54,8 @@
    "57a4e27a91ae361eab2ceb8af5b80cf421eaa45a20e397da2fbdde320786cd4d"
   ],
   "www/page.js": [
-   27333,
-   "0495591f2f3b369aa438255534a996366e231d8fa35910c9ba98ef135215749c"
+   28504,
+   "8ce401ad84d0576c495371a2f2d52f8a5f68abf16b517c19784aff87ecf46429"
   ],
   "www/page.css": [
    6640,
@@ -70,5 +70,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "46bf80828553ed9c055ef700793a52e22f94ba8e918b897188e3cde957d420fd"
+ "sig": "f082bb82da9c00fc477c6fb114391424a6231873f7746dd3d76520653714c46f"
 }

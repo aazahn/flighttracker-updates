@@ -29,6 +29,12 @@ NORTH = ("#...#", "##..#", "#.#.#", "#..##", "#...#")
 
 
 class Radar:
+    text_x = TEXT_X  # for code.py: where the text beside the scope begins
+
+    def set_route(self, text):
+        """The route of the nearest aircraft, on the second line of the text."""
+        self.lines[1].text = text
+
     def __init__(self, ui):
         """`ui` supplies font (the 3x5 font) and colours (a dict by name)."""
         self.ui = ui
@@ -80,10 +86,14 @@ class Radar:
         self.lines[1].color = c["WHITE"]
         self.lines[3].color = c["CYAN"]
 
-    def update(self, planes, route, radius_km):
+    def update(self, planes, route, radius_km, chosen=0):
         """Redraw. `planes` is every airborne aircraft in range, nearest first,
         each a dict with east_km, north_km, alt_ft, track, callsign, icao24 and
-        dist_mi. `route` is the nearest one's route text, or ""."""
+        dist_mi. `chosen` is which of them the words are about and which dot
+        is lit as such: the nearest unless said otherwise. `route` is that
+        one's route text, or ""."""
+        if chosen >= len(planes):
+            chosen = 0
         bitmap = self.bitmap
         bitmap.fill(0)
         for x, y in self.ring:
@@ -92,8 +102,12 @@ class Radar:
             bitmap[x, y] = HOME  # same white as the home dot
 
         scale = R / radius_km
-        # Farthest first, so nearer aircraft are drawn on top.
-        for i in range(len(planes) - 1, -1, -1):
+        # Farthest first, so nearer aircraft are drawn on top, and the one the
+        # words are about last of all.
+        order = [i for i in range(len(planes) - 1, -1, -1) if i != chosen]
+        if planes:
+            order.append(chosen)
+        for i in order:
             p = planes[i]
             x = R + int(math.floor(p["east_km"] * scale + 0.5))
             y = R - int(math.floor(p["north_km"] * scale + 0.5))
@@ -107,7 +121,7 @@ class Radar:
                 if 0 <= tx <= 2 * R and 0 <= ty <= 2 * R and bitmap[tx, ty] in (0, RING):
                     bitmap[tx, ty] = TRAIL
             alt = p["alt_ft"] or 0
-            if i == 0:
+            if i == chosen:
                 bitmap[x, y] = NEAREST
             elif alt < LOW_BELOW_FT:
                 bitmap[x, y] = LOW
@@ -121,7 +135,7 @@ class Radar:
         if not planes:
             texts = ("CLEAR", "SKIES", "", "", "0 PLANES")
         else:
-            p = planes[0]
+            p = planes[chosen]
             texts = (
                 (p["callsign"] or p["icao24"].upper())[:8],
                 route,

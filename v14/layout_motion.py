@@ -124,6 +124,7 @@ class Motion:
 
         self.phase = "CRUISE"
         self.helicopter = False
+        self.name = ""
         self.pages = []
         self.page = -1
         self.page_time = 0
@@ -142,12 +143,24 @@ class Motion:
         self.page_right.color = c["WHITE"]
         self.bar.colours(c["GREY"], c["CYAN"], c["AMBER"])
 
-    def _row(self, left, right, ltext, lcolour, rtext, rcolour, part=None):
+    def route_room(self):
+        """The pixels the route has on the top row beside the callsign."""
+        return WIDTH - 1 - self.ui.text_px(self.name)
+
+    def set_route(self, text):
+        """Write the route another way (code.py does, in turn, when it is
+        shown by place). The row at the bottom and its bar are left alone."""
+        c = self.ui.colours
+        self._row(self.call, self.route, self.name, c["AMBER"], text, c["WHITE"], bar=False)
+
+    def _row(self, left, right, ltext, lcolour, rtext, rcolour, part=None, bar=True):
         """Left- and right-aligned text on one row; the right side has priority.
         `part` (a page's fifth item, the part of the journey flown from 0 to 1)
         draws the progress bar between the two; without it the bar is hidden."""
         text_px = self.ui.text_px
-        if part is None:
+        if not bar:
+            pass
+        elif part is None:
             self.bar.hide()
         else:
             # 2 dark columns on each side; text_px() counts the gap after a glyph
@@ -185,8 +198,8 @@ class Motion:
         self.plane_palette[1] = tint
         self.helicopter = bool(info.get("heli"))
 
-        name = plane["callsign"] or plane["icao24"].upper()
-        self._row(self.call, self.route, name, c["AMBER"], info["route"], c["WHITE"])
+        name = self.name = plane["callsign"] or plane["icao24"].upper()
+        self._row(self.call, self.route, name, c["AMBER"], info["route"], c["WHITE"], bar=False)
 
         alt, alt_colour = self.ui.height(plane)  # above sea level, or above the ground
         speed, speed_colour = self.ui.speed(plane)  # over the ground, or through the air

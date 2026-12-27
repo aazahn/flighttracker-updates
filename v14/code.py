@@ -251,6 +251,18 @@ def agl_choice():
 
 AGL = agl_choice()
 
+
+def route_choice():
+    """ROUTE_SHOWN, from what is saved or settings.toml: how the flag, radar
+    and plane views write the route of the aircraft they describe. 0 by its
+    two airports' codes ("MCO→JFK"), 1 by the two places, 2 both ways in
+    turn. There is only room for one place at a time ("ORLANDO→", then
+    "→NEW YORK"): see route_now() in the display section."""
+    return setting_choice("rt", "ROUTE_SHOWN", (0, 1, 2), 0)
+
+
+ROUTE_SHOWN = route_choice()
+
 # Which details of the aircraft described the flag and plane views show in
 # turn on their rotating line: a whole number made of these, added together.
 # Trip progress (where the flight is from and going, and how far along it is)
@@ -281,10 +293,13 @@ TRIP_AUTO = setting_choice("ta", "TRIP_AUTO", (0, 1), 1) == 1
 # and HIGHEST are heights in feet (0 means no limit); KINDS is a whole number
 # made of the bits in around.py (airline flights, private planes, helicopters,
 # the rest). The airport and trip views are not filtered.
-# NIGHT turns the panel off from the hour NIGHT_FROM until the hour NIGHT_TO.
+# NIGHT says what the panel does from the hour NIGHT_FROM until the hour
+# NIGHT_TO: 0 nothing, NIGHT_OFF it goes off, NIGHT_DIM it is dimmed (see
+# "dim at night" in the network section).
 # STATION shows when the International Space Station is about to pass where
 # it can be seen (see "the space station" in the network section).
 HEIGHT_CHOICES = (0, 1000, 2000, 5000, 10000, 20000, 30000)
+NIGHT_OFF, NIGHT_DIM = 1, 2
 
 
 def extra_choices():
@@ -294,7 +309,7 @@ def extra_choices():
         setting_choice("lo", "LOWEST_FEET", HEIGHT_CHOICES, 0),
         setting_choice("hi", "HIGHEST_FEET", HEIGHT_CHOICES, 0),
         setting_choice("kd", "KINDS_SHOWN", range(1, 16), around.ALL_KINDS),
-        setting_choice("nt", "NIGHT_OFF", (0, 1), 0) == 1,
+        setting_choice("nt", "NIGHT_OFF", (0, NIGHT_OFF, NIGHT_DIM), 0),
         setting_choice("n1", "NIGHT_FROM_HOUR", range(24), 22),
         setting_choice("n2", "NIGHT_TO_HOUR", range(24), 7),
         setting_choice("is", "SPACE_STATION", (0, 1), 1) == 1,
@@ -1602,6 +1617,57 @@ def route_text(plane, info):
     return (found[0][0] or found[0][1]) + ARROW + (found[1][0] or found[1][1])
 
 
+ROUTE_SECONDS = 3  # how long each way of writing the route stays up
+# The route on the panel now: the details it is taken from (None if there is
+# none), the pixels it has, the function that writes it, and what it says.
+route_up = {"info": None, "px": 0, "put": None, "text": None, "key": None}
+
+
+def route_now(info, px):
+    """The route of the aircraft described as the panel writes it at this
+    moment, in at most `px` pixels: its two airports' codes, or with
+    ROUTE_SHOWN the place it is from ("ORLANDO→") and the place it is going
+    to ("→NEW YORK") one after the other, as there is no room for both, or
+    all three in turn. A name too long for its room loses its end."""
+    codes, cities = info.get("route") or "", info.get("cities")
+    if not ROUTE_SHOWN or not codes or not cities:
+        return codes
+    a, b = cities
+    while a and text_px(a + ARROW) > px:
+        a = a[:-1].rstrip()
+    while b and text_px(ARROW + b) > px:
+        b = b[:-1].rstrip()
+    texts = ([codes] if ROUTE_SHOWN == 2 else []) + [a + ARROW, ARROW + b]
+    return texts[uptime() // ROUTE_SECONDS % len(texts)]
+
+
+def put_route(info, px, put):
+    """Write the route of the aircraft described: `put` is the function that
+    takes the text, `px` the room it has. It is remembered, so that
+    route_turn() can write it another way when the time comes. With `info`
+    None there is no route on the panel."""
+    route_up.update(info=info, px=px, put=put, text=None, key=None)
+    route_turn()
+
+
+def route_turn():
+    """Write the route the next way, if it is shown more than one way and
+    this one has had its time. Called many times a second."""
+    info = route_up["info"]
+    key = (uptime() // ROUTE_SECONDS, ROUTE_SHOWN)  # what the wording depends on
+    if info is None or key == route_up["key"]:
+        return
+    route_up["key"] = key
+    text = route_now(info, route_up["px"])
+    if text != route_up["text"]:
+        route_up["text"] = text
+        route_up["put"](text)
+
+
+def flag_route(text):
+    route_lbl.text = text
+
+
 def city_name(stop):
     """The place an airport serves, for the panel; its code if not known."""
     return plain_caps(stop[2]).strip() or stop[0] or stop[1]
@@ -1682,7 +1748,7 @@ def show_flight(plane, info):
     fits_big = len(name) <= 7  # 7 big characters fit beside the flag
     call_big.text = name if fits_big else ""
     call_small.text = "" if fits_big else name
-    route_lbl.text = info["route"]
+    put_route(info, WIDTH - TEXT_X, flag_route)
     # distance over the ground from home, and which way to look
     dist_lbl.text = "{:.1f}mi {}".format(plane["dist_mi"], compass(plane["bearing"]))
     paint_flag(HELICOPTER if info.get("heli") else choose_flag(plane["callsign"], info))
@@ -1803,8 +1869,43 @@ poll_wanted = False  # the view on the panel is waiting for a poll of its kind
 #   icao   its icao24, or None when there is no aircraft to describe
 #   info   what lookup() found about it, or None if not looked up yet
 #   since  when its turn began, as a time.monotonic() value
+#   pin    the icao24 of an aircraft tapped on the display's page, or None.
+#          While it is in range it is the one described, in every view of the
+#          sky around home, whatever CYCLE says. It is let go when it is
+#          tapped again, or when it has been out of range for PIN_GONE
+#          seconds (one poll can miss an aircraft that is still there).
+#   seen   when the pinned aircraft was last in a poll
 STEP_MAX = 5
-turn = {"index": 0, "icao": None, "info": None, "since": 0.0}
+PIN_GONE = 120
+turn = {"index": 0, "icao": None, "info": None, "since": 0.0, "pin": None, "seen": 0.0}
+
+
+def pinned(planes):
+    """Where the aircraft chosen on the page is in `planes`, or None if none
+    is chosen or it is not there. Lets go of one that stays away."""
+    if turn["pin"] is None:
+        return None
+    now = time.monotonic()
+    for i, plane in enumerate(planes):
+        if plane["icao24"] == turn["pin"]:
+            turn["seen"] = now
+            return i
+    if now - turn["seen"] > PIN_GONE:
+        print("the chosen aircraft has gone")
+        turn["pin"] = None
+    return None
+
+
+def pick_aircraft(icao):
+    """The page's choice of the aircraft to describe: its icao24, or "none"
+    to go back to the nearest (or to taking turns). Anything that is not an
+    aircraft of the last poll chooses none."""
+    icao = icao.strip().lower()
+    known = home_poll is not None and any(p["icao24"] == icao for p in home_poll[1])
+    turn["pin"], turn["seen"] = (icao if known else None), time.monotonic()
+    print("chosen on the page:", "one aircraft" if known else "none")
+    if view_up and view in (FLAG_VIEW, RADAR_VIEW, PLANE_VIEW):
+        redraw()
 
 
 def step_seconds():
@@ -1837,7 +1938,12 @@ def describe(plane, info):
     picture of its own), and its age if that is to be shown. Done
     again each time the aircraft is drawn, as the route can only be told
     once it is clear which way the aircraft is going."""
-    info["route"] = route_text(plane, info)
+    found = journey(plane, info)
+    if found is None:
+        info["route"], info["cities"] = "", None
+    else:
+        info["route"] = (found[0][0] or found[0][1]) + ARROW + (found[1][0] or found[1][1])
+        info["cities"] = (city_name(found[0]), city_name(found[1]))
     if DETAILS_SHOWN & SHOW_AGE:
         if "year" not in info:
             year = built_year(plane["icao24"])
@@ -1886,6 +1992,7 @@ def draw_described():
         motion.set_flight(
             plane, info, plane_tint(plane, info), now, DETAILS_SHOWN, trip_pages(plane, info)
         )
+        put_route(info, motion.route_room(), motion.set_route)
         motion.tick(now)
         show_group(motion.group)
     else:
@@ -1897,6 +2004,8 @@ def turn_over(now):
     another one to show (wait_showing() asks this between pages)."""
     if not (cycling() and view_up and home_poll and turn["icao"] is not None):
         return False
+    if turn["icao"] == turn["pin"]:
+        return False  # chosen on the page: it stays
     if min(len(home_poll[1]), STEP_MAX) < 2:
         return False  # only one aircraft: it just stays on the panel
     # Half a second early, as pages are counted in steps of PAGE_SECONDS that
@@ -2023,12 +2132,15 @@ def draw_view(planes, info, when=None, again=False):
     `again` is True when redraw() draws the same poll once more: the
     aircraft that was being described is then put back."""
     global home_poll, view_pages, view_up
-    if planes and info is None and not cycling():
+    chosen = pinned(planes)  # the one tapped on the page, if it is here
+    if planes and info is None and not cycling() and chosen is None:
         info = details(planes[0])  # the nearest is the one described
     home_poll = (when or time.monotonic(), planes, info)
     view_pages = []
     if not planes:
         turn["icao"] = None
+    elif chosen is not None:
+        take_turn(planes, chosen, info if chosen == 0 else None)
     elif not cycling():
         take_turn(planes, 0, info)
     else:
@@ -2046,7 +2158,9 @@ def draw_view(planes, info, when=None, again=False):
         else:
             take_turn(planes, next_turn(planes, turn["icao"]))
     if view == RADAR_VIEW:
-        radar.update(planes, info["route"] if planes else "", RADIUS_KM)
+        # the one described: the nearest, or the one chosen on the page
+        radar.update(planes, "", RADIUS_KM, turn["index"] if planes else 0)
+        put_route(turn["info"] if planes else None, WIDTH - radar.text_x, radar.set_route)
         show_group(radar.group)
     elif not planes:
         draw_quiet()
@@ -3613,8 +3727,8 @@ def wake(seconds=WAKE_SECONDS):
 
 
 def is_dark():
-    """True while the panel is off for the night. Needs the time: until that
-    is known the panel stays on."""
+    """True while it is night for the panel: it is then off, or dimmed.
+    Needs the time: until that is known the panel stays as by day."""
     local = local_time() if NIGHT else None
     if local is None or uptime() < awake_until:
         return False
@@ -3633,11 +3747,70 @@ def draw_station():
         station_view.update(utc)
 
 
+# ---- dim at night
+# The panel cannot be turned down as a whole: it is on or off. So for a dim
+# night every colour on it is swapped for the dimmest of its kind, and put
+# back in the morning. The panel has 16 levels for each of red, green and
+# blue (bit_depth=4 above); by day the colours use the lowest four, and the
+# dimmed ones only the very lowest, DIM_LEVEL. Much of a colour's shade goes
+# with that: amber and yellow are one, and so are sky blue and cyan.
+DIM_LEVEL = 0x10
+# (id of a palette, place in it) -> (the palette, its colour by day)
+shade = {}
+dim_works = True  # False once dimming has failed: the panel then stays as by day
+
+
+def dimmed(colour):
+    """`colour` as dim as the panel can show it: those of red, green and
+    blue that are more than half as strong as its strongest at the lowest
+    level, the others off. A dimmed colour dimmed again is itself."""
+    r, g, b = (colour >> 16) & 0xFF, (colour >> 8) & 0xFF, colour & 0xFF
+    top = max(r, g, b)
+    out = 0
+    for part in (r, g, b):
+        out = (out << 8) | (DIM_LEVEL if part and part * 2 > top else 0)
+    return out
+
+
+def dim_tree(group, seen):
+    """Dim every colour of what `group` shows. Whatever the program draws,
+    it draws in the colours of the day; this goes over the panel after it,
+    many times a second, and dims what is not dim yet. `seen` is a set for
+    the palettes done on this round: the letters of a text share one."""
+    for i in range(len(group)):
+        item = group[i]
+        if getattr(item, "hidden", False):
+            continue
+        if isinstance(item, displayio.Group):
+            dim_tree(item, seen)
+            continue
+        colours = getattr(item, "pixel_shader", None)
+        if not isinstance(colours, displayio.Palette) or id(colours) in seen:
+            continue
+        seen.add(id(colours))
+        for k in range(len(colours)):
+            colour = colours[k]
+            if colour & 0xEFEFEF:  # not dim yet (a dim one only has DIM_LEVEL in it)
+                shade[(id(colours), k)] = (colours, colour)
+                colours[k] = dimmed(colour)
+
+
+def undim():
+    """Give every colour that was dimmed its colour of the day back."""
+    for key, (colours, colour) in shade.items():
+        if colours[key[1]] == dimmed(colour):  # not drawn afresh since
+            colours[key[1]] = colour
+    shade.clear()
+
+
 def curtain(lift=False):
     """Choose what the panel shows. Everything the program draws goes on
     underneath, so nothing else has to know about this. With `lift` it is the
-    program's own screen in any case: setup mode and the address need it."""
-    dark = not lift and is_dark()
+    program's own screen in any case, as bright as by day: setup mode and
+    the address need it."""
+    global dim_works
+    night = not lift and is_dark()
+    dark = night and NIGHT != NIGHT_DIM
     up = not lift and not dark and station_up()
     if up and iss["tick"] != uptime():
         iss["tick"] = uptime()
@@ -3650,6 +3823,16 @@ def curtain(lift=False):
         root.hidden = dark or up
     if station_view.group.hidden == up:
         station_view.group.hidden = not up
+    try:
+        if night and not dark and dim_works:
+            dim_tree(panel, set())
+        elif shade:
+            undim()
+    except Exception as err:  # pylint: disable=broad-except
+        # Never worth stopping the display for: it stays as bright as by day.
+        print("dimming failed:", repr(err))
+        dim_works = False
+        shade.clear()
 
 
 # ------------------------------------------------------------------ buttons
@@ -4019,7 +4202,10 @@ def home_page(wifi_open=False, note=""):
             '<p class="sub" id="sub"></p>'
             '<div id="map" class="map" hidden></div>'
             '<details data-k="l" open><summary id="lh">Aircraft</summary>'
-            '<div id="list" class="plist"></div></details></section>'.format(esc(web["now"])),
+            '<div id="list" class="plist"></div>'
+            '<p class="hint" id="ph2">Tap an aircraft to show it on the display. It stays'
+            " until it flies out of range, or until you tap it again.</p>"
+            "</details></section>".format(esc(web["now"])),
             display_form(),
             trips_form(),
             more_form(),
@@ -4102,7 +4288,14 @@ def display_form():
         '<option value="1"{}>Above the ground (estimated)</option></select>'
         '<p class="hint">Aircraft report their height above sea level. Above the ground is that'
         " less the height of the land under the aircraft. On the display it is yellow,"
-        " above sea level green.</p>".format(" selected" if AIRSPEED else "", " selected" if AGL else "")
+        " above sea level green.</p>"
+        '<label for="rs">Route shown as</label><select id="rs" name="rt">{}</select>'
+        '<p class="hint">Beside the callsign there is only room for one city at a time:'
+        " ORLANDO\u2192, then \u2192NEW YORK.</p>".format(
+            " selected" if AIRSPEED else "", " selected" if AGL else "",
+            options(((0, "Airport codes (MCO\u2192JFK)"), (1, "Cities, one after the other"),
+                     (2, "Codes, then cities")), ROUTE_SHOWN),
+        )
     )
     # The details in turn: tick boxes without a name, so the page's script
     # adds the ticked ones up and sends them as one number, "pg".
@@ -4182,17 +4375,20 @@ def more_form():
     out.append(fold("n", "Night and space station", False))
     out.append(
         '<form method="post" action="/display" id="nf">'
-        '<label class="plain opt"><input type="checkbox" id="nt"{}>Turn the screen off at night</label>'
-        '<label for="n1">Off at</label><select id="n1" name="n1">{}</select>'
-        '<label for="n2">On again at</label><select id="n2" name="n2">{}</select>'
-        '<p class="hint">A press of UP or DOWN lights it for ten minutes.</p>'
+        '<label for="nt">At night</label><select id="nt" name="nt">{}</select>'
+        '<label for="n1">Night starts at</label><select id="n1" name="n1">{}</select>'
+        '<label for="n2">Night ends at</label><select id="n2" name="n2">{}</select>'
+        '<p class="hint">A press of UP or DOWN gives full brightness for ten minutes.'
+        " Dimmed, the colors are as low as the screen can show them, so some look alike.</p>"
         '<label class="plain opt"><input type="checkbox" id="is"{}>'
         "Show when the space station passes over</label>"
         '<p class="hint">It looks like a bright star moving steadily across the sky. The display shows'
         " where to look from five minutes before, unless it is overcast or the screen is off.</p>"
         '<p class="hint" id="it">{}</p>'
         '<p class="hint" id="ns" aria-live="polite"></p></form></details>'.format(
-            " checked" if NIGHT else "", options(hours, NIGHT_FROM), options(hours, NIGHT_TO),
+            options(((0, "Leave the screen as it is"), (NIGHT_DIM, "Dim the screen"),
+                     (NIGHT_OFF, "Turn the screen off")), int(NIGHT)),
+            options(hours, NIGHT_FROM), options(hours, NIGHT_TO),
             " checked" if STATION else "", esc(station_text()),
         )
     )  # fmt: skip
@@ -4335,6 +4531,7 @@ def sky_row(p, mark, kind=""):
         p.get("mins"),
         (p.get("at") or "").replace(COLON, ":"),
         1 if air else 0,
+        p.get("icao24") or "",  # what the page sends back to choose this one
     ]
 
 
@@ -4347,6 +4544,7 @@ def sky_json():
     data = {
         "view": VIEW_NAMES[view],
         "seq": web["seq"],
+        "pin": turn["pin"] or "",  # the aircraft chosen on the page, if any
         "note": web["note"],
         "home": [HOME_LAT, HOME_LON],
         "hs": HOME_SET,  # False until the display has been told where it is
@@ -4369,7 +4567,8 @@ def sky_json():
         "trips": trips_state(),  # the travellers being followed, a sentence each
         "ta": TRIP_AUTO,
         "lo": LOWEST, "hi": HIGHEST, "kd": KINDS,  # which planes to show
-        "nt": NIGHT, "n1": NIGHT_FROM, "n2": NIGHT_TO,  # the screen off at night
+        "nt": int(NIGHT), "n1": NIGHT_FROM, "n2": NIGHT_TO,  # the screen off or dim at night
+        "rt": ROUTE_SHOWN,  # the route by codes, by places, or both in turn
         "is": STATION, "iss": station_text(),  # the space station
         "tz": TIME_ZONE,  # the clock's time zone ("" for home's) and what it says
         "clock": clock_text().replace(COLON, ":"),
@@ -4849,16 +5048,45 @@ def announce_name():
             web["names"] = False  # do not try again on every pass
 
 
+# The radio has room for eight connections at a time, and the page needs two of
+# them: one to listen on and one to answer a phone on. Every service the
+# program asks keeps its connection open for the next question, and the library
+# only closes idle ones when it cannot open another for itself. With a dozen
+# services they took every place over a day or two, and from then on the
+# display dropped each phone that called, while it went on showing flights.
+SOCKETS_KEPT = 4  # connections to services left open; the idle ones go past this
+sockets = {"works": True}
+
+
+def spare_sockets(kept=SOCKETS_KEPT):
+    """Close the idle connections to services once more than `kept` are open,
+    so that there is always room to answer a phone. One that is in use (a
+    download under way) is left alone; a closed one is simply opened again
+    the next time its service is asked, which costs a second or two."""
+    if not sockets["works"]:
+        return
+    try:
+        manager = adafruit_connection_manager.get_connection_manager(pool)
+        if manager.managed_socket_count > kept:
+            manager._free_sockets()  # pylint: disable=protected-access
+    except Exception as err:  # pylint: disable=broad-except
+        print("connections not closed:", repr(err))
+        sockets["works"] = False  # not on every turn of the loop
+
+
 def web_tick():
     """Normal operation's share of the web page: answer one request if there
     is one, and act on settings sent from the page."""
     if web["server"] is None:
         return
+    spare_sockets()
     try:
         web["server"].poll()
     except Exception as err:  # pylint: disable=broad-except
         # Only the kind of error: its text can hold what the phone sent.
         print("web page error:", type(err).__name__)
+        if isinstance(err, OSError):
+            spare_sockets(0)  # no place left to answer on, most likely: make some
     if web["display"] and not setup["active"]:
         fields, web["display"] = web["display"], None
         apply_display(fields)
@@ -4879,10 +5107,11 @@ def web_tick():
 def panel_tap():
     """A button was pressed. True if that press was only for the panel: it
     was off for the night and is lit again, or it showed the space station
-    and goes back to the view."""
+    and goes back to the view. A panel dimmed for the night is as bright as
+    by day for a while after any press."""
     if is_dark():
         wake()
-        return True
+        return NIGHT != NIGHT_DIM  # dimmed, it could be read: the press also does its work
     wake()  # it was lit already: not dark again while someone is there
     if station_up():
         iss["skip"] = iss["next"]["start"]
@@ -5138,6 +5367,7 @@ def save_choices():
     saved["tz"] = TIME_ZONE
     saved["as"] = AIRSPEED
     saved["ag"] = AGL
+    saved["rt"] = ROUTE_SHOWN
     saved["pg"] = DETAILS_SHOWN
     saved["ta"] = TRIP_AUTO
     for key, value in (("lo", LOWEST), ("hi", HIGHEST), ("kd", KINDS), ("nt", NIGHT),
@@ -5185,10 +5415,14 @@ def apply_display(fields):
     at once (see use_colours())."""
     global AIRPORT, airport_poll, CYCLE, AUTO_MINUTES, STEP_FLAG, STEP_PLANE
     global view_since, poll_wanted, home_poll, TIME_ZONE, clock_due, AIRSPEED, DETAILS_SHOWN, AGL
+    global ROUTE_SHOWN
     global TRIPS_TEXT, TRIP_AUTO, view
     global LOWEST, HIGHEST, KINDS, NIGHT, NIGHT_FROM, NIGHT_TO, STATION
-    web["note"] = ""
     wake(60)  # someone is at the page: let them see what they change
+    if "show" in fields:  # a tap on an aircraft: nothing to save, no other choice sent
+        pick_aircraft(fields["show"])
+        return
+    web["note"] = ""
     go = None  # a view to change to, whatever the form says
     if fields.get("ta") in ("0", "1"):
         TRIP_AUTO = fields["ta"] == "1"
@@ -5243,13 +5477,14 @@ def apply_display(fields):
                 web["note"] = "The time zone could not be looked up just now. Please try again."
     if fields.get("reset") == "1":
         # Forget the saved ones: what is left is settings.toml or the default.
-        for key in ("cycle", "auto", "sf", "sp", "c1", "c2", "c3", "as", "pg", "ag",
+        for key in ("cycle", "auto", "sf", "sp", "c1", "c2", "c3", "as", "pg", "ag", "rt",
                     "lo", "hi", "kd", "nt", "n1", "n2", "is"):  # fmt: skip
             saved.pop(key, None)
         LOWEST, HIGHEST, KINDS, NIGHT, NIGHT_FROM, NIGHT_TO, STATION = extra_choices()
         CYCLE, AUTO_MINUTES, STEP_FLAG, STEP_PLANE = view_choices()
         AIRSPEED = airspeed_choice()
         AGL = agl_choice()
+        ROUTE_SHOWN = route_choice()
         DETAILS_SHOWN = details_choice()
         print("choices and colours back to their defaults")
     cycle = fields.get("cycle")
@@ -5286,8 +5521,10 @@ def apply_display(fields):
         same = left and left[0] is home_poll[1][0]
         home_poll = (home_poll[0], left, home_poll[2] if same else None)
         poll_wanted = True
-    if fields.get("nt") in ("0", "1"):
-        NIGHT = fields["nt"] == "1"
+    if fields.get("nt") in ("0", "1", "2"):
+        NIGHT = int(fields["nt"])
+    if fields.get("rt") in ("0", "1", "2"):
+        ROUTE_SHOWN = int(fields["rt"])  # route_turn() writes it the new way at once
     NIGHT_FROM = whole_choice(fields.get("n1"), range(24), NIGHT_FROM)
     NIGHT_TO = whole_choice(fields.get("n2"), range(24), NIGHT_TO)
     if fields.get("is") in ("0", "1"):
@@ -5376,7 +5613,7 @@ def apply_home(fields):
                     )
             # What was fetched for the old place no longer holds.
             home_poll, kinds_due = None, 0
-            turn["icao"] = None
+            turn["icao"] = turn["pin"] = None
             weather["due"], weather["now"] = 0, None
             iss["search"], iss["next"], iss["again"] = None, None, 0
             if not TIME_ZONE:  # the clock goes by home's time zone
@@ -5466,8 +5703,9 @@ def pause(seconds):
         if up_tapped:
             next_view()
         station_think()
-        curtain()
         moving = animate()
+        route_turn()
+        curtain()  # after everything that draws: at night it dims what was drawn
         remaining = end - time.monotonic()
         if remaining <= 0:
             return
