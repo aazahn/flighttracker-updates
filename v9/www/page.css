@@ -29,7 +29,7 @@ input:focus, select:focus, button:focus-visible, summary:focus-visible { outline
 input[type=checkbox] { width: auto; margin: 0 6px 0 0; }
 button { margin-top: 16px; background: var(--amber); color: #1b1300; border: 0; font-weight: 700; }
 button:active { filter: brightness(.85); }
-.plain, #pg label { font-weight: 400; margin-top: 10px; }
+.plain, #pg label, .ticks label { font-weight: 400; margin-top: 10px; }
 .hint { font-size: .85em; color: var(--dim); margin: 6px 0 0; }
 .err, .ok { padding: 10px 12px; border-radius: 10px; margin: 0 0 4px; }
 .err { background: #3a1616; border: 1px solid #a33; }
@@ -62,8 +62,8 @@ textarea { resize: vertical; }
 .view input:focus-visible + span { outline: 2px solid var(--amber); outline-offset: 1px; }
 /* the choices under the views: a larger tick box in the page's amber */
 .opt { margin-top: 16px; }
-.opt input, #pg input { width: 18px; height: 18px; vertical-align: -3px; accent-color: var(--amber); }
-#pg { border: 0; padding: 0; margin: 14px 0 0; }
+.opt input, #pg input, .ticks input { width: 18px; height: 18px; vertical-align: -3px; accent-color: var(--amber); }
+#pg, .ticks { border: 0; padding: 0; margin: 14px 0 0; }
 
 /* what the display shows now, and the live map */
 .now { margin: 0; font-weight: 600; }
@@ -108,7 +108,7 @@ textarea { resize: vertical; }
 
 /* the "Colors" card: each swatch is a radio button coloured by code.py */
 .sw { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; margin: 14px 0 0; }
-.sw legend, #pg legend { font-weight: 600; padding: 0 0 8px; }
+.sw legend, #pg legend, .ticks legend { font-weight: 600; padding: 0 0 8px; }
 .sw input { appearance: none; -webkit-appearance: none; width: 44px; height: 44px; margin: 0; border: 3px solid var(--card); border-radius: 50%; }
 .sw input:checked { box-shadow: 0 0 0 3px #fff; }
 .apart { margin-top: 18px; border-top: 1px solid var(--line); }

@@ -125,7 +125,7 @@ class Radar:
             texts = (
                 (p["callsign"] or p["icao24"].upper())[:8],
                 route,
-                "" if p["alt_ft"] is None else "{}ft".format(p["alt_ft"]),
+                self.ui.height(p)[0],  # above sea level, or above the ground
                 "{:.1f}mi".format(p["dist_mi"]),
                 # how many dots are on the scope (8 characters fit)
                 "{} PLANE{}".format(len(planes), "" if len(planes) == 1 else "S")[:8],

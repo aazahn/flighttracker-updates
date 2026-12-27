@@ -1,13 +1,13 @@
 {
- "version": 8,
- "folder": "v8",
+ "version": 9,
+ "folder": "v9",
  "needs": 1,
- "notes": "Routes are now checked against where the plane actually is and which way it is flying, so the from and to are no longer mixed up. Home has its own card on the page and changes take effect right away, with no restart; first-time setup now asks for Wi-Fi only, then for home. New choices under On the display: the aircraft's age, and height above the ground instead of above sea level. Helicopters get their own picture.",
+ "notes": "The Home card has a new link, Use this phone's location: tap it while you are at home and the display's page fills in where you are, so you don't need to type an address.",
  "date": "2026-12-26",
  "files": {
   "code.py": [
-   229423,
-   "6977621dbcae076fe9699e231a80fe67c7e1ba9f7ce22eea12be0831743cc539"
+   229977,
+   "9389c9dd09ea6135af12a7256bf11774419f98d9549cc9b9acfa4573575485a6"
   ],
   "updater.py": [
    11339,
@@ -54,8 +54,8 @@
    "57a4e27a91ae361eab2ceb8af5b80cf421eaa45a20e397da2fbdde320786cd4d"
   ],
   "www/page.js": [
-   25963,
-   "b6d311375925c7a5cf37ff8b0177ac1a13e49ac810580c1c28dcaeae2d438a7f"
+   26881,
+   "bb7ffc18e9051e2fdb4020a68f88323a830f156e0866e877cf6fad0d759af953"
   ],
   "www/page.css": [
    6640,
@@ -70,5 +70,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "0c4b1a8083371816f992e58a2d91cd5966e9db64fad39a844dced29502e2ba61"
+ "sig": "0ca4d479ba9a18e0fea0f2423918a7e806896bce039b6869d92fc816221edf2d"
 }

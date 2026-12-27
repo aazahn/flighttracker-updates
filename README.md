@@ -7,6 +7,9 @@ fetches to update itself.
 - `version.json` lists the newest version: each file with its size and
   SHA-256 fingerprint, and a signature.
 - `v<number>/` holds that version's files.
+- `here.html` is a helper for the display's own web page, served over
+  https: it asks a phone where it is and hands that straight back to the
+  display's page on the home network. It stores and sends nothing.
 
 A display only installs a version whose list is signed with its own key,
 which is not in this repository. The files are published here so that the

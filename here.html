@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Flight Tracker: use this phone's location</title>
+<!--
+A helper for the flight tracker display's own page.
+
+A browser only tells a page where the phone is if the page was fetched over
+https, and the display's page is plain http on the home network. So the
+display's "Home" card sends the phone here, this page asks the phone where
+it is, and sends the phone back to the display's page with the position
+after the "#" of the address. What follows a "#" stays in the browser: it is
+not sent to this site, nor to the display. The display's page reads it there
+and puts it in the "Home address" box.
+
+This page stores nothing, loads nothing else and sends nothing anywhere. It
+only goes back to an address on a home network (see homeAddress() below), so
+that it cannot be used to hand a position to some other site.
+-->
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 24px 18px; background: #0f1115; color: #e8eaed;
+         font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 440px; margin: 0 auto; background: #181b21; border: 1px solid #2a2e37;
+         border-radius: 14px; padding: 20px; }
+  h1 { font-size: 1.2em; margin: 0 0 12px; }
+  p { margin: 0 0 14px; }
+  button, a.back { display: block; width: 100%; box-sizing: border-box; padding: 14px; border: 0;
+         border-radius: 10px; background: #f5b942; color: #15171c; font: inherit; font-weight: 700;
+         text-align: center; text-decoration: none; }
+  button[disabled] { opacity: .5; }
+  a.back { background: none; color: #f5b942; border: 1px solid #f5b942; margin-top: 12px; }
+  .dim { color: #9aa0aa; font-size: .88em; }
+  .note { padding: 10px 12px; border-radius: 10px; }
+  .err { background: #3a1616; border: 1px solid #a33; }
+  .ok { background: #14301d; border: 1px solid #2c7a45; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Use this phone's location</h1>
+  <p id="intro">Tap the button, then choose <b>Allow</b> when your phone asks. You go straight back to
+  your display's page with the location filled in.</p>
+  <p class="note" id="say" hidden></p>
+  <button id="go" type="button">Use this phone's location</button>
+  <a class="back" id="back" hidden>Back to the display's page</a>
+  <p class="dim" style="margin:16px 0 0">Your location goes only to your own display. This page does not store it or send it anywhere.</p>
+</main>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  // The display's page says where to go back to, after "#back=". Only the
+  // address of a display on a home network is accepted: plain http, a
+  // private address (or the display's own name), nothing else in it.
+  function homeAddress() {
+    var found = /^#back=(.+)$/.exec(location.hash);
+    if (!found) return null;
+    var url;
+    try { url = new URL(decodeURIComponent(found[1])); } catch (e) { return null; }
+    if (url.protocol !== "http:" || url.username || url.password) return null;
+    var host = url.hostname;
+    var local = host === "flighttracker.local" || host === "localhost" ||
+      /^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01])|127\.0)\.\d+\.\d+$/.test(host);
+    return local ? url.origin + "/" : null;
+  }
+
+  function say(text, kind) {
+    var p = $("say");
+    p.textContent = text;
+    p.className = "note " + kind;
+    p.hidden = false;
+  }
+
+  var home = homeAddress();
+  if (!home) {
+    $("go").hidden = true;
+    $("intro").hidden = true;
+    return say("Open this page from the Home card on your display's page.", "err");
+  }
+  $("back").href = home;
+  if (!navigator.geolocation) {
+    $("go").hidden = true;
+    $("back").hidden = false;
+    return say("This browser cannot give its location. Go back and type your address instead.", "err");
+  }
+
+  $("go").onclick = function () {
+    $("go").disabled = true;
+    say("Finding where you are…", "ok");
+    navigator.geolocation.getCurrentPosition(function (found) {
+      var lat = found.coords.latitude, lon = found.coords.longitude;
+      say("Got it. Going back to your display…", "ok");
+      // after the "#": read by the display's page in the browser, sent nowhere
+      location.replace(home + "#home=" + lat.toFixed(4) + "," + lon.toFixed(4));
+    }, function (why) {
+      $("go").disabled = false;
+      $("back").hidden = false;
+      say(why.code === 1
+        ? "Location was not allowed. Allow it for this browser in your phone's settings and try again, or go back and type your address."
+        : "Your phone could not tell where it is. Try again near a window, or go back and type your address.", "err");
+    }, { enableHighAccuracy: false, timeout: 20000, maximumAge: 600000 });
+  };
+})();
+</script>
+</body>
+</html>

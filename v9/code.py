@@ -1,7 +1,8 @@
 # Flight display for Adafruit Matrix Portal S3 + one 64x32 HUB75 panel.
 # CircuitPython 9.x or newer. Copy this file and settings.toml to CIRCUITPY.
 #
-# Data: OpenSky Network (live positions) + adsbdb.com (route / aircraft type).
+# Data: OpenSky Network (live positions), adsbdb.com (airline / aircraft type)
+# and the route list of adsb.lol (where a flight is from and going).
 # Shows the closest airborne aircraft inside RADIUS_KM of HOME_LAT / HOME_LON.
 #
 # Setup from a phone: with no Wi-Fi saved, after 5 failed joins, or when the UP
@@ -54,8 +55,12 @@ from adafruit_matrixportal.matrix import Matrix
 from layout_airport import Board
 from layout_bar import Bar
 from layout_motion import Motion
+from layout_quiet import Quiet
 from layout_radar import Radar
+from layout_station import Station
 from layout_trip import Trip
+import around
+import station
 import trips
 import updater
 from watchdog import WatchDogMode
@@ -145,6 +150,9 @@ HOME_LON = setting_float("lon", "HOME_LON", -77.0365)
 RADIUS_KM = setting_float("radius", "RADIUS_KM", 15)
 # The street address typed on the setup page, if the location came from one.
 HOME_ADDRESS = saved.get("address") or ""
+# False until the display has been told where it is: on its page (see
+# home_wait()), or in settings.toml. First-time setup only asks for the Wi-Fi.
+HOME_SET = saved.get("lat") is not None or os.getenv("HOME_LAT") is not None
 # Floor of 25 s keeps a standard OpenSky account under 4,000 credits a day.
 POLL_SECONDS = max(int(env_float("POLL_SECONDS", 30)), 25)
 PAGE_SECONDS = 3  # how long each page of the bottom line stays up
@@ -231,20 +239,33 @@ def airspeed_choice():
 
 AIRSPEED = airspeed_choice()
 
+
+def agl_choice():
+    """AGL, from what is saved or settings.toml: True to show each aircraft's
+    height above the ground under it in place of its height above sea level.
+    Aircraft report the second; the first is that less the height of the
+    ground (see "the ground" in the network section). Chosen on the
+    display's page."""
+    return setting_choice("ag", "ALTITUDE_AGL", (0, 1), 0) == 1
+
+
+AGL = agl_choice()
+
 # Which details of the aircraft described the flag and plane views show in
 # turn on their rotating line: a whole number made of these, added together.
 # Trip progress (where the flight is from and going, and how far along it is)
-# costs one more web request for each new flight number, so it is off unless
-# chosen. Chosen on the display's page.
-SHOW_AIRLINE, SHOW_AIRCRAFT, SHOW_ALTITUDE, SHOW_SPEED, SHOW_TRIP = 1, 2, 4, 8, 16
+# and the aircraft's age are off unless chosen: the age costs one more web
+# request for each new aircraft. Chosen on the display's page.
+SHOW_AIRLINE, SHOW_AIRCRAFT, SHOW_ALTITUDE, SHOW_SPEED, SHOW_TRIP, SHOW_AGE = 1, 2, 4, 8, 16, 32
 DETAIL_NAMES = ("Airline", "Aircraft type", "Altitude", "Speed",
-                "Trip progress (where it is from and going, and how far along)")  # fmt: skip
+                "Trip progress (where it is from and going, and how far along)",
+                "Age of the aircraft")  # fmt: skip
 
 
 def details_choice():
     """DETAILS_SHOWN, from what is saved or settings.toml. The default is the
     first four, as before there was a choice."""
-    return setting_choice("pg", "DETAILS_SHOWN", range(32), 15)
+    return setting_choice("pg", "DETAILS_SHOWN", range(64), 15)
 
 
 DETAILS_SHOWN = details_choice()
@@ -255,6 +276,32 @@ DETAILS_SHOWN = details_choice()
 # itself when one of them takes off, and back when the trips are over.
 TRIPS_TEXT = saved.get("trips") if isinstance(saved.get("trips"), str) else ""
 TRIP_AUTO = setting_choice("ta", "TRIP_AUTO", (0, 1), 1) == 1
+
+# Which aircraft around home to show, chosen on the display's page. LOWEST
+# and HIGHEST are heights in feet (0 means no limit); KINDS is a whole number
+# made of the bits in around.py (airline flights, private planes, helicopters,
+# the rest). The airport and trip views are not filtered.
+# NIGHT turns the panel off from the hour NIGHT_FROM until the hour NIGHT_TO.
+# STATION shows when the International Space Station is about to pass where
+# it can be seen (see "the space station" in the network section).
+HEIGHT_CHOICES = (0, 1000, 2000, 5000, 10000, 20000, 30000)
+
+
+def extra_choices():
+    """LOWEST, HIGHEST, KINDS, NIGHT, NIGHT_FROM, NIGHT_TO and STATION, from
+    what is saved or settings.toml."""
+    return (
+        setting_choice("lo", "LOWEST_FEET", HEIGHT_CHOICES, 0),
+        setting_choice("hi", "HIGHEST_FEET", HEIGHT_CHOICES, 0),
+        setting_choice("kd", "KINDS_SHOWN", range(1, 16), around.ALL_KINDS),
+        setting_choice("nt", "NIGHT_OFF", (0, 1), 0) == 1,
+        setting_choice("n1", "NIGHT_FROM_HOUR", range(24), 22),
+        setting_choice("n2", "NIGHT_TO_HOUR", range(24), 7),
+        setting_choice("is", "SPACE_STATION", (0, 1), 1) == 1,
+    )
+
+
+LOWEST, HIGHEST, KINDS, NIGHT, NIGHT_FROM, NIGHT_TO, STATION = extra_choices()
 
 # Updates over the internet (see updater.py and the "updates" part of the
 # network section). UPDATE_URL is where releases are published. UPDATE_KEY is
@@ -268,6 +315,12 @@ UPDATE_URL = os.getenv("UPDATE_URL") or (
     "https://raw.githubusercontent.com/aazahn/flighttracker-updates/main"
 )
 UPDATE_KEY = os.getenv("UPDATE_KEY") or ""
+# A small page, published beside the releases, that the "Home" card of the
+# display's page sends a phone to, to learn where the phone is. A browser
+# only says so to a page fetched over https, which the display's own page is
+# not. That page sends the phone back here with the position after the "#"
+# of the address, where www/page.js reads it (see pages/here.html).
+PHONE_PAGE = os.getenv("PHONE_PAGE") or "https://aazahn.github.io/flighttracker-updates/here.html"
 SOFTWARE = updater.installed()["version"]  # the version running; 0 if never released
 
 CLIENT_ID = os.getenv("OPENSKY_CLIENT_ID")
@@ -456,7 +509,12 @@ status.append(qr_grid)
 root = displayio.Group()
 root.append(flight)
 root.append(status)
-display.root_group = root
+# The panel holds two things, one at a time: `root`, with everything this
+# program normally draws, and the space station's screen (added below). At
+# night neither is shown. See curtain() in the network section.
+panel = displayio.Group()
+panel.append(root)
+display.root_group = panel
 print("display ready")
 
 # Every full-panel screen. Only one is visible at a time.
@@ -1358,6 +1416,27 @@ PLANE = (
 )
 
 
+# Shown in place of a flag for a helicopter, in the layout of a FLAGS entry.
+HELICOPTER = ((GREY,), (
+    "................",
+    "................",
+    "..1111111111111.",
+    ".........1......",
+    ".......11111....",
+    "1.....11111111..",
+    "1....1111111111.",
+    "111111111111111.",
+    "1....1111111111.",
+    "......11111111..",
+    ".......1....1...",
+    ".....1111111111.",
+    "................",
+    "................",
+    "................",
+    "................",
+))
+
+
 def choose_flag(callsign, info):
     """The FLAGS entry for this flight, or None for the plain aircraft icon."""
     code = info["icao"]
@@ -1450,13 +1529,34 @@ def speed_shown(plane):
     return "{}mph".format(plane["speed_mph"]), VIOLET
 
 
-def journey(plane):
+def height_shown(plane):
+    """An aircraft's height as text and the colour to show it in: above sea
+    level, or with AGL on and the ground under it known, above the ground.
+    The second is yellow and the first green, like the two speeds."""
+    if plane["alt_ft"] is None:
+        return "", GREEN
+    if AGL and plane.get("agl_ft") is not None:
+        return "{}ft".format(plane["agl_ft"]), YELLOW
+    return "{}ft".format(plane["alt_ft"]), GREEN
+
+
+def journey(plane, info=None):
     """Where the aircraft is on its way: (the airport it is from, the one it
     is going to, the part of the way flown from 0 to 1), each airport as
-    route_stops() gives it. None when that is not known: its flight number is
-    not in the route list, or none of the list's legs fits where the aircraft
-    is (the list is then about another flight with the same number).
-    adsbdb's route is not used for this: it is wrong too often.
+    route_stops() gives it. None when that is not known.
+
+    Routes are listed by flight number, and a number is used for more than
+    one flight: often for the way there and the way back. So a listed route
+    only counts if the aircraft is really between its two airports, and it
+    is turned round if the aircraft is flying toward the one listed as its
+    start (see trips.heads_for()). The legs come from the route list, and
+    after them, if `info` is given, from what adsbdb says (see lookup()),
+    which is right less often. Of the legs that fit, the one that takes the
+    aircraft least out of its way wins, counting a leg that had to be turned
+    round as 40 miles worse and one from adsbdb as 60 miles worse. A leg
+    that would have the aircraft more than an eighth of the distance and 40
+    miles out of its way is not believed at all: better no route on the
+    panel than a wrong one.
     This asks the route list the first time a flight number is seen, so it
     is only for the aircraft the panel describes."""
     here = (plane.get("lat"), plane.get("lon"))
@@ -1466,20 +1566,37 @@ def journey(plane):
         stops = route_stops(plane["callsign"])
     except Exception as err:  # pylint: disable=broad-except
         print("route lookup failed:", repr(err))
-        return None
-    best, best_detour = None, None
-    for a, b in zip(stops, stops[1:]):  # each leg: first to second, second to third...
+        stops = []
+    legs = [(a, b, 0) for a, b in zip(stops, stops[1:])]  # first to second, second to third...
+    if info and info.get("ends"):
+        legs.append((info["ends"][0], info["ends"][1], 60))
+    best, best_score = None, None
+    for a, b, score in legs:
         if a[3] is None or b[3] is None:
             continue
         start, end = (a[3], a[4]), (b[3], b[4])
         fits = trips.along(start, end, here)
         if fits is None:
             continue
-        # The leg it is least out of its way on, if more than one fits.
-        detour = trips.miles(start, here) + fits[1] - fits[2]
-        if best is None or detour < best_detour:
-            best, best_detour = (a, b, fits[0]), detour
+        part = fits[0]
+        if trips.heads_for(start, end, here, plane.get("track")) is False:
+            a, b, part = b, a, 1 - part  # it is on the way back
+            score += 40
+        detour = trips.miles(start, here) + fits[1] - fits[2]  # how far out of its way
+        if detour > fits[2] * 0.12 + 40:
+            continue  # too far off the straight way to be believed
+        score += detour
+        if best is None or score < best_score:
+            best, best_score = (a, b, part), score
     return best
+
+
+def route_text(plane, info):
+    """The aircraft's route for the panel, "CVG→TPA", or "" if not known."""
+    found = journey(plane, info)
+    if found is None:
+        return ""
+    return (found[0][0] or found[0][1]) + ARROW + (found[1][0] or found[1][1])
 
 
 def city_name(stop):
@@ -1487,7 +1604,7 @@ def city_name(stop):
     return plain_caps(stop[2]).strip() or stop[0] or stop[1]
 
 
-def trip_pages(plane):
+def trip_pages(plane, info=None):
     """The two trip progress pages for the aircraft described, if its
     journey is known: where it is from and going, by place ("CHICAGO→DENVER",
     both names shortened alike until the line fits), and its two airports'
@@ -1496,7 +1613,7 @@ def trip_pages(plane):
     journey is not known or trip progress is not chosen."""
     if not DETAILS_SHOWN & SHOW_TRIP:
         return []
-    found = journey(plane)
+    found = journey(plane, info)
     if found is None:
         return []
     start, end, part = found
@@ -1526,7 +1643,7 @@ def flight_pages(plane, info, trip=True):
     airline = info["airline"] or info["owner"]
     if len(airline) > 16:
         airline = short_airline(airline)
-    alt = "" if plane["alt_ft"] is None else "{}ft".format(plane["alt_ft"])
+    alt, alt_colour = height_shown(plane)
     speed, speed_colour = speed_shown(plane)
     fps = plane["vrate_fps"]
     if abs(fps) < 2:
@@ -1545,12 +1662,14 @@ def flight_pages(plane, info, trip=True):
         pages.append((airline, PINK, "", TEXT_COLOUR))
     if info["aircraft"] and DETAILS_SHOWN & SHOW_AIRCRAFT:
         pages.append((info["aircraft"], BLUE, "", TEXT_COLOUR))
+    if info.get("age") and DETAILS_SHOWN & SHOW_AGE:
+        pages.append((info["age"], BLUE, "", TEXT_COLOUR))
     if alt and DETAILS_SHOWN & SHOW_ALTITUDE:
-        pages.append((alt, GREEN, climb, climb_colour))
+        pages.append((alt, alt_colour, climb, climb_colour))
     if (speed or track) and DETAILS_SHOWN & SHOW_SPEED:
         pages.append((speed, speed_colour, track, FIGURE_COLOUR))
     if trip:
-        pages += trip_pages(plane)
+        pages += trip_pages(plane, info)
     return pages
 
 
@@ -1563,7 +1682,7 @@ def show_flight(plane, info):
     route_lbl.text = info["route"]
     # distance over the ground from home, and which way to look
     dist_lbl.text = "{:.1f}mi {}".format(plane["dist_mi"], compass(plane["bearing"]))
-    paint_flag(choose_flag(plane["callsign"], info))
+    paint_flag(HELICOPTER if info.get("heli") else choose_flag(plane["callsign"], info))
     pages = flight_pages(plane, info)
     show_page(pages[0] if pages else ("", TEXT_COLOUR, "", TEXT_COLOUR))
     show_group(flight)
@@ -1611,15 +1730,23 @@ ui.colours = {
 ui.text_px = text_px
 ui.caps = plain_caps
 ui.speed = speed_shown
+ui.height = height_shown
 ui.compass = compass
 radar = Radar(ui)
 motion = Motion(ui)
 board_view = Board(ui)
 trip_view = Trip(ui)
-for layout in (radar, motion, board_view, trip_view):
+ui.big = BIG
+ui.degree, ui.colon = DEGREE, COLON
+ui.fixed = {"YELLOW": YELLOW, "GREY": GREY, "BLUE": BLUE, "WHITE": WHITE, "AMBER": AMBER}
+quiet_view = Quiet(ui)
+for layout in (radar, motion, board_view, trip_view, quiet_view):
     layout.group.hidden = True
     root.append(layout.group)
     screens.append(layout.group)
+station_view = Station(ui)
+station_view.group.hidden = True
+panel.append(station_view.group)
 print("views ready")
 
 
@@ -1645,7 +1772,7 @@ def use_colours(names, draw=True):
         for lbl in status_lines:
             lbl.color = TEXT_COLOUR
     flag_bar.colours(GREY, FIGURE_COLOUR, HEAD_COLOUR)
-    for layout in (radar, motion, board_view, trip_view):
+    for layout in (radar, motion, board_view, trip_view, quiet_view, station_view):
         layout.recolour()
     if draw and view_up:
         redraw()  # the bottom line and the pages kept for it, in the new colours
@@ -1689,14 +1816,35 @@ def cycling():
 
 
 def details(plane):
-    """Route and airline for one aircraft from lookup() (network section),
-    which asks adsbdb the first time and remembers the answer. A failure
-    only means less to show, so it gives the empty NO_INFO instead."""
+    """Airline, aircraft and route for one aircraft: from lookup() (network
+    section), which asks adsbdb the first time and remembers the answer, and
+    from describe(). A failure only means less to show."""
     try:
-        return lookup(plane["icao24"], plane["callsign"])
+        info = lookup(plane["icao24"], plane["callsign"])
     except Exception as err:  # pylint: disable=broad-except
         print("lookup failed:", repr(err))
-        return NO_INFO
+        info = dict(NO_INFO)
+    describe(plane, info)
+    return info
+
+
+def describe(plane, info):
+    """Put into `info` what depends on more than the aircraft's name: its
+    route as it is flying it now, whether it is a helicopter (which gets a
+    picture of its own), and its age if that is to be shown. Done
+    again each time the aircraft is drawn, as the route can only be told
+    once it is clear which way the aircraft is going."""
+    info["route"] = route_text(plane, info)
+    if DETAILS_SHOWN & SHOW_AGE:
+        if "year" not in info:
+            year = built_year(plane["icao24"])
+            if year is not None:
+                info["year"] = year
+        info["age"] = age_text(info.get("year"))
+    else:
+        info["age"] = ""
+    # after the age: its lookup also says what kind of aircraft this is
+    info["heli"] = around.is_helicopter(info.get("type"), kinds.get(plane["icao24"]))
 
 
 def next_turn(planes, icao):
@@ -1729,10 +1877,11 @@ def draw_described():
     """Draw the flag or plane view of the aircraft in `turn`."""
     global view_pages
     plane, info = home_poll[1][turn["index"]], turn["info"]
+    describe(plane, info)
     if view == PLANE_VIEW:
         now = view_seconds()
         motion.set_flight(
-            plane, info, plane_tint(plane, info), now, DETAILS_SHOWN, trip_pages(plane)
+            plane, info, plane_tint(plane, info), now, DETAILS_SHOWN, trip_pages(plane, info)
         )
         motion.tick(now)
         show_group(motion.group)
@@ -1796,17 +1945,26 @@ def uptime():
     return time.monotonic_ns() // 1000000000
 
 
+def local_time(now=None):
+    """The time at home in whole seconds since 1970, moved to the clock's
+    time zone, or None while the time or the time zone is not known."""
+    if clock["utc"] is None or clock["offset"] is None:
+        return None
+    if now is None:
+        now = uptime()
+    return clock["utc"] + (now - clock["at"]) + clock["offset"]
+
+
 def clock_text(now=None, later=0):
     """The time at home as the panel shows it, like "9:41" (12-hour, without
     AM or PM, and with the narrow colon), or "" while the time or the time
     zone is not known. `later` is a number of seconds to add: the time it
     will be then, or with a minus was. `now` is uptime(); only the tests
     pass it."""
-    if clock["utc"] is None or clock["offset"] is None:
+    local = local_time(now)
+    if local is None:
         return ""
-    if now is None:
-        now = uptime()
-    local = clock["utc"] + (now - clock["at"]) + clock["offset"] + int(later)
+    local += int(later)
     return "{}{}{:02d}".format((local // 3600 + 11) % 12 + 1, COLON, local // 60 % 60)
 
 
@@ -1819,6 +1977,40 @@ def plane_tint(plane, info):
             if colour not in (NAVY, BROWN, MAROON, PLUM):
                 return colour
     return WHITE
+
+
+def quiet_clock():
+    """Put the time on the quiet-sky screen. False if it is not known."""
+    local = local_time()
+    if local is None:
+        return False
+    hour = local // 3600 % 24
+    quiet_view.set_clock((hour + 11) % 12 + 1, local // 60 % 60, "PM" if hour >= 12 else "AM")
+    return True
+
+
+def draw_quiet():
+    """The screen for a sky without aircraft: the time, the date and the
+    weather at home. While the time is not known yet, just words."""
+    if not quiet_clock():
+        show("CLEAR SKIES", "NOTHING WITHIN", "{}km".format(int(RADIUS_KM)))
+        return
+    now = weather_now()
+    lines = []
+    if now:
+        lines.append(now["words"])
+    lines.append(around.date_text(local_time()))
+    if now and now["wind"] is not None:
+        if now["wind"] < 1 or now["from"] is None:
+            lines.append("NO WIND")
+        else:
+            lines.append("WIND {} {}".format(now["wind"], compass(now["from"])))
+    lines.append("NO PLANES")
+    coming = station_soon()
+    if coming:
+        lines.append(coming)
+    quiet_view.update(now, lines)
+    show_group(quiet_view.group)
 
 
 def draw_view(planes, info, when=None, again=False):
@@ -1854,7 +2046,7 @@ def draw_view(planes, info, when=None, again=False):
         radar.update(planes, info["route"] if planes else "", RADIUS_KM)
         show_group(radar.group)
     elif not planes:
-        show("CLEAR SKIES", "NOTHING WITHIN", "{}km".format(int(RADIUS_KM)))
+        draw_quiet()
     else:
         draw_described()
     view_up = True  # after show(), which clears it
@@ -2044,6 +2236,46 @@ def clock_check():
         clock_due = now + CLOCK_CHECK
     except Exception as err:  # pylint: disable=broad-except
         print("time zone lookup failed:", repr(err))
+
+
+# ---- the weather at home, for the quiet-sky screen
+WEATHER_CHECK = 1800  # seconds between looks at the weather
+WEATHER_RETRY = 600  # seconds before another try when the lookup failed
+WEATHER_STALE = 2 * 3600  # weather older than this is not shown
+# due: when to look again; got: when last fetched; now: as around.weather() gives it
+weather = {"due": 0, "got": 0, "now": None}
+
+
+def weather_check():
+    """Fetch the weather at home, unless that was done in the last half hour.
+    Only called while it is about to be used: when there is no aircraft to
+    show, and before the space station comes over. It is the service that
+    also gives the time zone, and it is told no more than for that: home's
+    position to two decimal places, about 1 km."""
+    now = uptime()
+    if now < weather["due"]:
+        return
+    weather["due"] = now + WEATHER_RETRY
+    try:
+        found = _fetch(
+            "{}?latitude={:.2f}&longitude={:.2f}&timezone=auto&forecast_days=1"
+            "&current=temperature_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m"
+            "&daily=temperature_2m_max,temperature_2m_min"
+            "&temperature_unit=fahrenheit&wind_speed_unit=mph".format(
+                TIMEZONE_URL, HOME_LAT, HOME_LON
+            )
+        )
+        weather["now"] = around.weather(found)
+        weather["got"], weather["due"] = now, now + WEATHER_CHECK
+    except Exception as err:  # pylint: disable=broad-except
+        print("weather lookup failed:", repr(err))
+
+
+def weather_now():
+    """The weather at home, or None if it is not known or too old."""
+    if weather["now"] is None or uptime() - weather["got"] > WEATHER_STALE:
+        return None
+    return weather["now"]
 
 
 # ---- winds aloft, for the airspeed estimate
@@ -2699,8 +2931,58 @@ def offset_km(lat, lon, lat0=None, lon0=None):
     return dx, dy
 
 
+# ---- the filters
+# OpenSky has a field for the kind of aircraft, but leaves it empty for nearly
+# all of them. So the kinds are asked of the service that finds followed
+# flights (LIVE_URL), which answers for a whole area at once. It allows 500
+# questions a day, and is only asked while some kinds are left out, when there
+# is an aircraft whose kind is not known yet, and not more often than
+# KIND_GAP. Until then the callsign decides (see around.kind()), which is
+# right for nearly everything but helicopters.
+AREA_URL = "https://api.adsb.lol/v2/point"
+KIND_GAP = 300
+KIND_RETRY = 1800  # seconds to leave the service alone after it did not answer
+kinds = {}  # icao24 -> what the aircraft says it is ("A3"), or "" if it does not
+kinds_due = 0  # when the service may next be asked
+
+
+def kinds_check(planes):
+    """Find out what the aircraft in `planes` are, if any is not known yet."""
+    global kinds_due
+    now = uptime()
+    if now < kinds_due or all(p["icao24"] in kinds for p in planes):
+        return
+    kinds_due = now + KIND_RETRY
+    try:
+        # In nautical miles, and a little wider than the circle, so that the
+        # next aircraft to arrive are known too.
+        found = _fetch("{}/{:.2f}/{:.2f}/{}".format(
+            AREA_URL, HOME_LAT, HOME_LON, min(60, int(RADIUS_KM / 1.852) + 8)))  # fmt: skip
+        if len(kinds) > 400:
+            kinds.clear()
+        for p in (found or {}).get("ac") or ():
+            if isinstance(p.get("hex"), str):
+                kinds[p["hex"]] = p.get("category") or ""
+        for p in planes:  # the rest: do not ask again for these
+            kinds.setdefault(p["icao24"], "")
+        kinds_due = now + KIND_GAP
+    except Exception as err:  # pylint: disable=broad-except
+        print("aircraft kinds lookup failed:", repr(err))
+
+
+def filtered(planes):
+    """The aircraft the filters let through, in the same order."""
+    if KINDS != around.ALL_KINDS:
+        kinds_check(planes)
+    return [
+        p for p in planes
+        if around.wanted(p, kinds.get(p["icao24"]), LOWEST, HIGHEST, KINDS)
+    ]  # fmt: skip
+
+
 def aircraft_in_range():
-    """Every airborne aircraft within RADIUS_KM as a dict, nearest first."""
+    """Every airborne aircraft within RADIUS_KM that the filters let through,
+    as a dict each, nearest first."""
     planes = []
     for s in fetch_states(HOME_LAT, HOME_LON, RADIUS_KM):
         # 5 longitude, 6 latitude, 8 on_ground
@@ -2729,8 +3011,62 @@ def aircraft_in_range():
             }
         )
     planes.sort(key=lambda p: p["dist_mi"])
+    planes = filtered(planes)
     add_airspeed(planes, HOME_LAT, HOME_LON)
+    if AGL:
+        add_agl(planes)
     return planes
+
+
+# ---- the ground
+# Aircraft report their height above sea level. With AGL on, the height of
+# the ground under each is taken off, so that the panel says how far above
+# the ground it is. The ground's height comes from the service that gives
+# an airport's (ELEVATION_URL), for squares of about 2 km (GROUND_CELL of a
+# degree) and is kept, so that after a while there is little left to ask.
+# One request covers every aircraft of a poll. It is an estimate: within a
+# square the ground can be a few hundred feet higher or lower in hills, and
+# the height an aircraft reports is itself only good to a couple of hundred.
+GROUND_CELL = 50  # squares to a degree
+ground = {}  # (latitude, longitude) in squares -> the ground's height in feet
+ground_off_until = 0  # a time.monotonic() value while the service is left alone
+
+
+def ground_square(lat, lon):
+    return (math.floor(lat * GROUND_CELL + 0.5), math.floor(lon * GROUND_CELL + 0.5))
+
+
+def add_agl(planes):
+    """Give each aircraft its height above the ground as "agl_ft", where its
+    height and the ground under it are known."""
+    global ground_off_until
+    need = []
+    for p in planes:
+        if p["alt_ft"] is not None and p.get("lat") is not None and p.get("lon") is not None:
+            square = ground_square(p["lat"], p["lon"])
+            if square not in ground and square not in need and len(need) < 40:
+                need.append(square)
+    if need and time.monotonic() >= ground_off_until:
+        if len(ground) + len(need) > 300:
+            ground.clear()
+        try:
+            found = _fetch(
+                "{}?latitude={}&longitude={}".format(
+                    ELEVATION_URL,
+                    ",".join("{:.2f}".format(s[0] / GROUND_CELL) for s in need),
+                    ",".join("{:.2f}".format(s[1] / GROUND_CELL) for s in need),
+                )
+            )
+            for square, metres in zip(need, found["elevation"]):
+                ground[square] = int(metres * 3.28084 + 0.5)
+        except Exception as err:  # pylint: disable=broad-except
+            ground_off_until = time.monotonic() + 600
+            print("ground height not found:", repr(err))
+    for p in planes:
+        if p["alt_ft"] is not None and p.get("lat") is not None and p.get("lon") is not None:
+            under = ground.get(ground_square(p["lat"], p["lon"]))
+            if under is not None:
+                p["agl_ft"] = max(0, p["alt_ft"] - under)
 
 
 info_cache = {}
@@ -2747,11 +3083,28 @@ def _get_json(url):
         resp.close()
 
 
-NO_INFO = {"route": "", "airline": "", "icao": "", "owner": "", "aircraft": ""}
+# ends: adsbdb's two airports for the flight number, for journey(); age: see describe()
+NO_INFO = {"route": "", "airline": "", "icao": "", "owner": "", "aircraft": "", "ends": None, "age": ""}
+
+
+def end_of(place):
+    """One of adsbdb's airports as route_stops() gives them, or None if it
+    does not say where the airport is."""
+    if not isinstance(place, dict):
+        return None
+    try:
+        lat, lon = float(place["latitude"]), float(place["longitude"])
+    except (KeyError, TypeError, ValueError):  # missing, or not a number
+        return None
+    code, long_code = place.get("iata_code") or "", place.get("icao_code") or ""
+    if not code and not long_code:
+        return None
+    return (code, long_code, (place.get("municipality") or "")[:24], lat, lon)
 
 
 def lookup(icao24, callsign):
-    """Route, airline and aircraft from adsbdb. Cached per aircraft + callsign."""
+    """Airline and aircraft from adsbdb, with the two airports it lists for
+    the flight number. Cached per aircraft + callsign."""
     key = icao24 + callsign
     if key in info_cache:
         return info_cache[key]
@@ -2773,22 +3126,84 @@ def lookup(icao24, callsign):
         aircraft = data.get("aircraft")
         if isinstance(aircraft, dict):
             code = aircraft.get("icao_type") or ""
+            info["type"] = code  # the type's short code: tells a helicopter
             full = "{} {}".format(aircraft.get("manufacturer") or "", code)
             full = full.strip().upper()
             info["aircraft"] = full if len(full) <= 16 else code
             info["owner"] = (aircraft.get("registered_owner") or "").upper()
         route = data.get("flightroute")
         if isinstance(route, dict):
-            origin = (route.get("origin") or {}).get("iata_code") or ""
-            dest = (route.get("destination") or {}).get("iata_code") or ""
-            if origin and dest:
-                info["route"] = origin + ARROW + dest
+            # Not shown as they are: adsbdb goes by the flight number alone,
+            # and is often about another flight with that number, or about
+            # the way back. journey() decides.
+            ends = (end_of(route.get("origin")), end_of(route.get("destination")))
+            if None not in ends:
+                info["ends"] = ends
             airline = route.get("airline")
             if isinstance(airline, dict):
                 info["airline"] = (airline.get("name") or "").upper()
                 info["icao"] = (airline.get("icao") or "").upper()
     info_cache[key] = info
     return info
+
+
+# ---- how old the aircraft is
+# The year it was built, from adsb.fi, a network of volunteers' receivers
+# whose answer for an aircraft in the air includes what the registers say
+# about it. That is mostly known for aircraft registered in the United
+# States. It is asked once for each aircraft described, and only while the
+# age is chosen on the page. The site's certificate comes from the same
+# authority as the route list's, so it uses that connection.
+AGE_URL = "https://opendata.adsb.fi/api/v2/hex/"
+age_off_until = 0  # a time.monotonic() value while the lookups are paused
+
+
+def built_year(icao24):
+    """The year an aircraft was built, 0 if adsb.fi does not know, or None
+    if it could not be asked just now."""
+    global age_off_until
+    if route_requests is None or time.monotonic() < age_off_until:
+        return None
+    feed()
+    try:
+        resp = route_requests.get(
+            AGE_URL + icao24, headers={"User-Agent": GEOCODE_AGENT}, timeout=15
+        )
+        try:
+            if resp.status_code != 200:
+                raise RuntimeError("age HTTP {}".format(resp.status_code))
+            found = resp.json()
+        finally:
+            resp.close()
+        for craft in found.get("ac") or ():
+            # It also says what kind of aircraft it is: kept, for the filters
+            # and for the helicopter's picture.
+            if craft.get("category") and not kinds.get(icao24):
+                kinds[icao24] = craft["category"]
+            try:
+                year = int(craft.get("year") or 0)
+            except (TypeError, ValueError):
+                year = 0
+            return year if 1903 <= year <= 2100 else 0
+        return 0
+    except Exception as err:  # pylint: disable=broad-except
+        # A lookup that fails takes several seconds: leave it for a while.
+        age_off_until = time.monotonic() + 600
+        print("age lookup failed:", repr(err))
+        return None
+
+
+def age_text(year):
+    """An aircraft's age for the panel, from the year it was built."""
+    if not year:
+        return ""
+    local = local_time()
+    age = -1 if local is None else around.date(local)[0] - year
+    if age < 0:  # the date is not known yet
+        return "BUILT {}".format(year)
+    if age == 0:
+        return "NEW THIS YEAR"
+    return "1 YEAR OLD" if age == 1 else "{} YEARS OLD".format(age)
 
 
 def minutes_to_land(d_km, speed_mph, above_ft):
@@ -3034,6 +3449,206 @@ def find_airport(code):
     }
 
 
+# ---- the space station
+# The International Space Station is as bright as the brightest stars, but only
+# when it is in sunlight while home is in the dark: a few minutes after dusk
+# or before dawn, on some days. Nobody has to be asked when that is. Its orbit
+# is published as two lines of numbers, and station.py works out from them
+# when it passes. The display fetches the two lines twice a day, and works
+# through the next two days a little at a time, in the pauses of pause().
+#
+# From STATION_EARLY seconds before a pass until its end, the panel shows
+# where to look, unless the sky is overcast. A tap of UP puts the view back.
+ORBIT_URLS = (
+    "https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=TLE",
+    "https://api.wheretheiss.at/v1/satellites/25544/tles?format=text",
+)
+ORBIT_CHECK = 12 * 3600  # seconds between fetches: the orbit changes slowly
+ORBIT_RETRY = 2 * 3600  # seconds before another try when both services failed
+ORBIT_STALE = 5 * 86400  # an orbit older than this is too far out to use
+STATION_EARLY = 300
+# orbit: as station.parse() gives it; due: when to fetch it again
+# search: the search going on; again: when (UTC) to search again if none was found
+# next: the next pass, or None; skip: start of a pass that was tapped away
+# tick: the second last drawn
+iss = {"orbit": None, "due": 0, "search": None, "again": 0, "next": None, "skip": 0, "tick": 0}
+
+
+def utc_now():
+    """Whole seconds since 1970, or None while the time is not known."""
+    return None if clock["utc"] is None else clock["utc"] + uptime() - clock["at"]
+
+
+def station_check():
+    """Fetch the station's orbit when that is due, and the weather when it is
+    about to pass. Called once for each poll."""
+    utc = utc_now()
+    if not STATION or utc is None:
+        return
+    coming = iss["next"]
+    if coming and coming["start"] - 900 < utc < coming["end"]:
+        weather_check()
+        return  # leave everything else until it has passed
+    if uptime() < iss["due"]:
+        return
+    iss["due"] = uptime() + ORBIT_RETRY
+    for url in ORBIT_URLS:
+        try:
+            feed()
+            resp = requests.get(url, headers={"User-Agent": GEOCODE_AGENT}, timeout=15)
+            try:
+                lines = resp.text.split("\n") if resp.status_code == 200 else []
+            finally:
+                resp.close()
+            lines = [line.strip() for line in lines]
+            for i in range(len(lines) - 1):
+                orbit = station.parse(lines[i], lines[i + 1])
+                if orbit:
+                    iss["orbit"], iss["search"], iss["again"] = orbit, None, 0
+                    iss["next"] = None  # found again, with the newer figures
+                    iss["due"] = uptime() + ORBIT_CHECK
+                    print("space station: orbit is", station.age(orbit, utc) // 3600, "hours old")
+                    return
+            print("space station: no orbit from", url.split("/")[2])
+        except Exception as err:  # pylint: disable=broad-except
+            print("space station: no orbit from", url.split("/")[2], repr(err))
+
+
+def station_fault(err):
+    """The sums for the space station went wrong. It is an extra, so it must
+    never stop the display: forget the orbit, and try again when the next
+    one is due."""
+    print("space station: sums failed:", repr(err))
+    iss["orbit"] = iss["search"] = iss["next"] = None
+    iss["due"] = uptime() + ORBIT_CHECK
+
+
+def station_think():
+    """Work on the search for the next pass, for a few milliseconds."""
+    try:
+        station_search()
+    except Exception as err:  # pylint: disable=broad-except
+        station_fault(err)
+
+
+def station_search():
+    """The work of station_think()."""
+    utc = utc_now()
+    if not STATION or iss["orbit"] is None or utc is None:
+        return
+    if iss["next"] and utc > iss["next"]["end"]:
+        iss["next"], iss["again"] = None, 0
+    if iss["search"] is None:
+        if iss["next"] or utc < iss["again"] or station.age(iss["orbit"], utc) > ORBIT_STALE:
+            return
+        iss["search"] = station.Search(iss["orbit"], utc, HOME_LAT, HOME_LON, 48)
+    began = supervisor.ticks_ms()
+    while ticks_since(began, supervisor.ticks_ms()) < 15:
+        if iss["search"].step(2):
+            iss["next"], iss["search"] = iss["search"].found, None
+            iss["again"] = utc + 6 * 3600  # if there was none
+            print("space station:", station_text() or "no pass to see in the next two days")
+            return
+
+
+def station_up():
+    """True while the panel belongs to the space station."""
+    coming, utc = iss["next"], utc_now()
+    if not STATION or not coming or utc is None or coming["start"] == iss["skip"]:
+        return False
+    if not coming["start"] - STATION_EARLY <= utc <= coming["end"]:
+        return False
+    now = weather_now()
+    return not (now and now["cloudy"])
+
+
+def station_soon():
+    """The next pass in a few words for the quiet-sky screen, or "" if there
+    is none in the next 18 hours."""
+    coming, utc = iss["next"], utc_now()
+    if not STATION or not coming or clock["offset"] is None or coming["start"] - utc > 18 * 3600:
+        return ""
+    text = around.time_text(coming["start"] + clock["offset"])
+    return "ISS " + text.replace(" ", "").replace(":", COLON)
+
+
+POINT_NAMES = {"N": "north", "S": "south", "E": "east", "W": "west"}
+
+
+def point_name(deg):
+    """A direction in full, for the page: "southwest"."""
+    letters = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[int((deg % 360) / 45 + 0.5) % 8]
+    return "".join(POINT_NAMES[ch] for ch in letters)
+
+
+def station_text():
+    """The next pass in a sentence or two, for the page, or ""."""
+    coming = iss["next"]
+    if not STATION or not coming or clock["offset"] is None:
+        return ""
+    start, today = coming["start"] + clock["offset"], local_time() // 86400
+    days = start // 86400 - today
+    day = ("today", "tomorrow")[days] if days in (0, 1) else around.DAY_NAMES[around.date(start)[3]]
+    minutes = max(1, (coming["end"] - coming["start"] + 30) // 60)
+    return "Next pass you can see: {} at {}, for {}. It appears in the {} and climbs {}.".format(
+        day, around.time_text(start), "a minute" if minutes == 1 else "{} minutes".format(minutes),
+        point_name(coming["from"]),
+        "almost straight overhead" if coming["height"] >= 75
+        else "{}\u00b0 up in the {}".format(coming["height"], point_name(coming["at"])),
+    )  # fmt: skip
+
+
+# ---- what the panel shows: the program, the space station, or nothing
+WAKE_SECONDS = 600  # how long a button press lights the panel at night
+awake_until = 0
+
+
+def wake(seconds=WAKE_SECONDS):
+    """Keep the panel lit for a while, if it is night for it."""
+    global awake_until
+    awake_until = max(awake_until, uptime() + seconds)
+
+
+def is_dark():
+    """True while the panel is off for the night. Needs the time: until that
+    is known the panel stays on."""
+    local = local_time() if NIGHT else None
+    if local is None or uptime() < awake_until:
+        return False
+    return around.is_night(local, NIGHT_FROM, NIGHT_TO)
+
+
+def draw_station():
+    """Bring the space station's screen up to this second."""
+    if station_view.coming is not iss["next"]:
+        station_view.set_pass(iss["next"])
+    utc = utc_now()
+    if utc >= iss["next"]["start"]:
+        high, bearing, _ = station.look(iss["orbit"], utc, HOME_LAT, HOME_LON)
+        station_view.update(utc, high, bearing)
+    else:
+        station_view.update(utc)
+
+
+def curtain(lift=False):
+    """Choose what the panel shows. Everything the program draws goes on
+    underneath, so nothing else has to know about this. With `lift` it is the
+    program's own screen in any case: setup mode and the address need it."""
+    dark = not lift and is_dark()
+    up = not lift and not dark and station_up()
+    if up and iss["tick"] != uptime():
+        iss["tick"] = uptime()
+        try:
+            draw_station()
+        except Exception as err:  # pylint: disable=broad-except
+            station_fault(err)
+            up = False
+    if root.hidden != (dark or up):
+        root.hidden = dark or up
+    if station_view.group.hidden == up:
+        station_view.group.hidden = not up
+
+
 # ------------------------------------------------------------------ buttons
 # keypad watches the two buttons in the background and queues every press and
 # release with a timestamp, so a press made while the code is busy downloading
@@ -3148,6 +3763,7 @@ web = {
     "now": "Starting up",  # what the panel is showing, for the first page
     "display": None,  # the view / airport form sent from the page, waiting to be applied
     "note": "",  # why the last airport choice did not work, shown on the page
+    "home": None,  # the home form sent from the page, waiting to be applied
     "seq": 0,  # counts the changes made from the page, so the page can tell when one is done
 }
 
@@ -3263,32 +3879,65 @@ def parse_form(body):
 
 
 def parse_location(text):
-    """'38.8977, -77.0365' or '38.8977° N, 77.0365° W' -> (lat, lon).
-    None if the text does not hold exactly two sensible numbers."""
-    values = []
+    """A position typed or pasted as text -> (lat, lon), or None if it is
+    not one. Understood: "38.8977, -77.0365", "38.8977° N, 77.0365° W" and
+    degrees, minutes and seconds as a phone's compass shows them,
+    "38°53'52" N 77°2'11" W". Any letter other than N, S, E and W means it
+    is something else: a street address."""
+    groups = []  # one for each coordinate: (its numbers, its letter or "")
+    numbers = []
     number = ""
-    for ch in text.upper().replace("\u2212", "-") + " ":  # U+2212: minus sign
+    lead = ""  # a letter that came before its numbers: "N 38.8977"
+    for ch in text.upper().replace("\u2212", "-") + ",":  # U+2212: minus sign
         if ch in "0123456789.-":
             number += ch
             continue
         if number:
             try:
-                values.append(float(number))
+                numbers.append(float(number))
             except ValueError:
                 return None
             number = ""
-        if ch in "SW" and values:  # south and west are negative
-            values[-1] = -abs(values[-1])
-    if len(values) != 2:
+        if ch.isalpha():
+            if ch not in "NSEW":
+                return None
+            if not numbers:
+                lead = ch
+                continue
+            if lead:  # the letters come first here: this one is for the next numbers
+                groups.append((numbers, lead))
+                numbers, lead = [], ch
+                continue
+        elif ch != ",":
+            continue  # a space, or a sign for degrees, minutes or seconds
+        if numbers:
+            groups.append((numbers, ch if ch != "," else lead))
+            numbers, lead = [], ""
+    if len(groups) == 1 and len(groups[0][0]) == 2 and not groups[0][1]:
+        groups = [([n], "") for n in groups[0][0]]  # two numbers with only a space between
+    if len(groups) != 2:
         return None
-    lat, lon = values
+    found = []
+    for parts, letter in groups:
+        if len(parts) > 3 or any(not 0 <= p < 60 for p in parts[1:]):
+            return None
+        value = abs(parts[0])
+        for i, p in enumerate(parts[1:]):
+            value += p / (60, 3600)[i]
+        if parts[0] < 0 or letter in ("S", "W"):
+            value = -value
+        found.append(value)
+    if groups[0][1] in ("E", "W") and groups[1][1] in ("N", "S"):
+        found.reverse()  # given as longitude, latitude
+    lat, lon = found
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return None
     return lat, lon
 
 
 def read_form(fields):
-    """Check a submitted form. Returns (settings to save, "") or (None, why not)."""
+    """Check a submitted Wi-Fi form. Returns (the network's name and
+    password, "") or (None, why not)."""
     ssid = fields.get("other", "").strip() or fields.get("ssid", "")
     password = fields.get("password", "")
     if not ssid or len(ssid.encode("utf-8")) > 32:
@@ -3300,17 +3949,23 @@ def read_form(fields):
             password = WIFI_PASSWORD
     if password and not 8 <= len(password) <= 63:
         return None, "Wi-Fi passwords are 8 to 63 characters long. Please retype it."
+    return {"ssid": ssid, "password": password}, ""
+
+
+def read_place(fields):
+    """Check a submitted home form. Returns ((lat, lon, address, radius), "")
+    or (None, why not). lat and lon are None for a street address that
+    still has to be looked up."""
     place = fields.get("location", "").strip()
     spot = parse_location(place)
     address = ""
     if spot is None:
-        # Not two numbers, so take it as a street address. It can only be
-        # looked up once the display is online: try_join() does that.
+        # Not a position, so take it as a street address.
         letters = sum(1 for ch in place if ch.isalpha())
         if letters < 3 or len(place) > 100:
             return None, "Enter your home address, or its latitude and longitude."
         address = place
-        if address == HOME_ADDRESS:
+        if address == HOME_ADDRESS and HOME_SET:
             spot = (HOME_LAT, HOME_LON)  # unchanged: no need to look it up again
     lat, lon = spot if spot else (None, None)
     radius = RADIUS_KM
@@ -3324,11 +3979,14 @@ def read_form(fields):
             return None, "The search distance must be a number of kilometres."
     # 100 km keeps the OpenSky request in its cheapest size class.
     radius = min(max(radius, 2), 100)
-    values = {
-        "ssid": ssid, "password": password,
-        "lat": lat, "lon": lon, "radius": radius, "address": address,
-    }  # fmt: skip
-    return values, ""
+    return (lat, lon, address, radius), ""
+
+
+def place_text():
+    """Where home is, in words for the page."""
+    if not HOME_SET:
+        return ""
+    return HOME_ADDRESS or "{:.4f}, {:.4f}".format(HOME_LAT, HOME_LON)
 
 
 def radius_text():
@@ -3353,6 +4011,7 @@ def home_page(wifi_open=False, note=""):
     return "".join(
         (
             page_top(),
+            "" if HOME_SET else home_form(),
             '<section class="card"><p class="now" id="now">{}</p>'
             '<p class="sub" id="sub"></p>'
             '<div id="map" class="map" hidden></div>'
@@ -3360,7 +4019,9 @@ def home_page(wifi_open=False, note=""):
             '<div id="list" class="plist"></div></details></section>'.format(esc(web["now"])),
             display_form(),
             trips_form(),
+            more_form(),
             colours_form(),
+            home_form() if HOME_SET else "",
             settings_form(wifi_open, note),
             software_form(),
             "<script>", page_file("page.js"), "</script></body></html>",
@@ -3432,7 +4093,13 @@ def display_form():
         '<option value="0">Ground speed</option>'
         '<option value="1"{}>Airspeed (estimated)</option></select>'
         '<p class="hint">Airspeed is worked out from the wind at the aircraft\'s height.'
-        " On the display it is blue, ground speed violet.</p>".format(" selected" if AIRSPEED else "")
+        " On the display it is blue, ground speed violet.</p>"
+        '<label for="ah">Height shown</label><select id="ah" name="ag">'
+        '<option value="0">Above sea level</option>'
+        '<option value="1"{}>Above the ground (estimated)</option></select>'
+        '<p class="hint">Aircraft report their height above sea level. Above the ground is that'
+        " less the height of the land under the aircraft. On the display it is yellow,"
+        " above sea level green.</p>".format(" selected" if AIRSPEED else "", " selected" if AGL else "")
     )
     # The details in turn: tick boxes without a name, so the page's script
     # adds the ticked ones up and sends them as one number, "pg".
@@ -3445,7 +4112,8 @@ def display_form():
         )
     out.append(
         '</fieldset><p class="hint">For the flag and plane views. Trip progress needs the'
-        " flight's route, which is not known for every flight.</p>"
+        " flight's route, which is not known for every flight. The age is known for most"
+        " aircraft registered in the United States.</p>"
         '<label for="a">Airport for the airport and cities views</label>'
         '<div class="row"><input id="a" name="airport" maxlength="4"'
         ' autocapitalize="characters" autocorrect="off" value="{}">'
@@ -3472,6 +4140,59 @@ def display_form():
         '<p class="hint" id="said" aria-live="polite"></p>'
         "</form></details>"
     )
+    return "".join(out)
+
+
+def options(choices, now):
+    """The <option>s of a list, from (value, words) pairs."""
+    return "".join(
+        '<option value="{}"{}>{}</option>'.format(v, " selected" if v == now else "", words)
+        for v, words in choices
+    )
+
+
+def more_form():
+    """The "Planes to show" card (the filters) and the "Night and space
+    station" card. The page's script sends each change as it is made."""
+    feet = [(n, "{},000 feet".format(n // 1000)) for n in HEIGHT_CHOICES if n]
+    hours = [(h, around.hour_text(h)) for h in range(24)]
+    out = [
+        fold("p", "Planes to show", False),
+        '<form method="post" action="/display" id="pf"><fieldset id="kd" class="ticks">'
+        "<legend>Kinds</legend>",
+    ]
+    for i, text in enumerate(around.KIND_NAMES):
+        out.append(
+            "<label><input type=checkbox value={}{}>{}</label>".format(
+                1 << i, " checked" if KINDS & (1 << i) else "", text
+            )
+        )
+    out.append(
+        '</fieldset><label for="lo">Only above</label><select id="lo" name="lo">{}</select>'
+        '<label for="hi">Only below</label><select id="hi" name="hi">{}</select>'
+        '<p class="hint">For the flag, radar and plane views, and the map. When nothing is left'
+        " to show, the flag and plane views show a clock and the weather.</p>"
+        '<p class="hint" id="ps" aria-live="polite"></p></form></details>'.format(
+            options([(0, "Any height")] + feet, LOWEST), options([(0, "Any height")] + feet, HIGHEST)
+        )
+    )
+    out.append(fold("n", "Night and space station", False))
+    out.append(
+        '<form method="post" action="/display" id="nf">'
+        '<label class="plain opt"><input type="checkbox" id="nt"{}>Turn the screen off at night</label>'
+        '<label for="n1">Off at</label><select id="n1" name="n1">{}</select>'
+        '<label for="n2">On again at</label><select id="n2" name="n2">{}</select>'
+        '<p class="hint">A press of UP or DOWN lights it for ten minutes.</p>'
+        '<label class="plain opt"><input type="checkbox" id="is"{}>'
+        "Show when the space station passes over</label>"
+        '<p class="hint">It looks like a bright star moving steadily across the sky. The display shows'
+        " where to look from five minutes before, unless it is overcast or the screen is off.</p>"
+        '<p class="hint" id="it">{}</p>'
+        '<p class="hint" id="ns" aria-live="polite"></p></form></details>'.format(
+            " checked" if NIGHT else "", options(hours, NIGHT_FROM), options(hours, NIGHT_TO),
+            " checked" if STATION else "", esc(station_text()),
+        )
+    )  # fmt: skip
     return "".join(out)
 
 
@@ -3527,7 +4248,8 @@ def colours_form():
         '<input type="hidden" name="reset" value="1">'
         '<button type="submit" class="second">Reset to defaults</button>'
         '<p class="hint">Puts the colors, the seconds for each aircraft, the speed'
-        " shown, the details shown and the two choices under the views back as they came. Wi-Fi, home address, time zone,"
+        " shown, the details shown, the two choices under the views, the planes to show, the night and the space"
+        " station back as they came. Wi-Fi, home address, time zone,"
         " view and airport are not touched.</p></form></details>".format(" ".join(chosen_colours(True)))
     )
     return "".join(out)
@@ -3594,7 +4316,7 @@ def sky_row(p, mark, kind=""):
         p["callsign"] or p["icao24"].upper(),
         round(p["lat"], 4),
         round(p["lon"], 4),
-        p["alt_ft"],
+        p["agl_ft"] if AGL and p.get("agl_ft") is not None else p["alt_ft"],
         p["air_mph"] if air else p["speed_mph"],
         None if p["track"] is None else int(p["track"]),
         p["vrate_fps"],
@@ -3618,6 +4340,9 @@ def sky_json():
         "seq": web["seq"],
         "note": web["note"],
         "home": [HOME_LAT, HOME_LON],
+        "hs": HOME_SET,  # False until the display has been told where it is
+        "hm": place_text(),  # home in words, and how far it looks, for the "Home" card
+        "hr": radius_text(),
         "airport": None,
         "centre": [HOME_LAT, HOME_LON],
         "km": RADIUS_KM,
@@ -3630,9 +4355,13 @@ def sky_json():
         "sp": STEP_PLANE,
         "sw": software_state(),  # for the "Software" card
         "as": AIRSPEED,  # the speeds are airspeeds where a row's last field says so
+        "ag": AGL,  # the heights are above the ground where that is known
         "pg": DETAILS_SHOWN,  # the details the flag and plane views show in turn
         "trips": trips_state(),  # the travellers being followed, a sentence each
         "ta": TRIP_AUTO,
+        "lo": LOWEST, "hi": HIGHEST, "kd": KINDS,  # which planes to show
+        "nt": NIGHT, "n1": NIGHT_FROM, "n2": NIGHT_TO,  # the screen off at night
+        "is": STATION, "iss": station_text(),  # the space station
         "tz": TIME_ZONE,  # the clock's time zone ("" for home's) and what it says
         "clock": clock_text().replace(COLON, ":"),
         "colours": COLOURS_RUNNING,  # the colours on the panel now, by name
@@ -3690,18 +4419,42 @@ def sky_json():
     return json.dumps(data)
 
 
+def home_form():
+    """The "Home" card: where the display is and how far it looks. A change
+    is acted on at once, without a restart (see apply_home()). Until a home
+    has been given it is the first thing on the page, open."""
+    out = [fold("h", "Home", not HOME_SET, not HOME_SET)]
+    if not HOME_SET:
+        out.append(
+            '<p class="ok" id="nh">The display is on your Wi-Fi. Now tell it where it is,'
+            " so it knows which aircraft are near you.</p>"
+        )
+    out.append(
+        '<form method="post" action="/home" id="hf">'
+        '<label for="l">Home address</label>'
+        '<input id="l" name="location" value="{}">'
+        '<p class="hint">Street, town and state, for example 1600 Pennsylvania'
+        " Ave NW, Washington DC. Latitude and longitude also work, typed or"
+        " pasted from a maps or compass app, for example 38.8977, -77.0365.</p>"
+        '<p><a id="ph" href="{}">Use this phone\'s location</a></p>'
+        '<label for="r">How far to look for aircraft, in km</label>'
+        '<input id="r" name="radius" inputmode="decimal" value="{}">'
+        '<button type="submit">Save home</button>'
+        '<p class="hint" id="hs" aria-live="polite"></p></form></details>'.format(
+            esc(place_text()), esc(PHONE_PAGE), esc(radius_text())
+        )
+    )
+    return "".join(out)
+
+
 def settings_form(wifi_open=False, note=""):
-    """Location, search distance and Wi-Fi as one form. In setup mode it is
-    the whole page, with the Wi-Fi part first. No saved password or OpenSky
-    key is ever put in the page: the password box always starts empty."""
+    """The Wi-Fi form. In setup mode it is the whole page. No saved password
+    or OpenSky key is ever put in the page: the password box always starts
+    empty."""
     alone = setup["active"]
     last = setup["last"] or {}  # what was last sent, to refill the form after a failure
     error = setup["error"]
     ssid = last.get("ssid") or WIFI_SSID
-    location = (
-        last.get("location") or HOME_ADDRESS or "{:.4f}, {:.4f}".format(HOME_LAT, HOME_LON)
-    )
-    radius = last.get("radius") or radius_text()
     names = list(setup["networks"])
     if ssid and ssid not in names:
         names.insert(0, ssid)
@@ -3737,63 +4490,37 @@ def settings_form(wifi_open=False, note=""):
             "" if alone else ' <a href="/settings">Look for networks again</a>'
         )
     )
-    spot = (
-        '<label for="l">Home address</label>'
-        '<input id="l" name="location" value="{}">'
-        '<p class="hint">Street, town and state, for example 1600 Pennsylvania'
-        " Ave NW, Washington DC. The display looks it up online once it is on"
-        " your Wi-Fi. Latitude and longitude also work, for example"
-        " 38.8977, -77.0365.</p>"
-        '<label for="r">How far to look for aircraft, in km</label>'
-        '<input id="r" name="radius" inputmode="decimal" value="{}">'.format(
-            esc(location), esc(radius)
-        )
-    )
 
     if alone:  # the whole page in setup mode: nothing to fold away
-        out = ['<section class="card"><h2>Wi-Fi and location</h2>']
+        out = ['<section class="card"><h2>Wi-Fi</h2>']
     else:  # folded unless there is something to read or finish in it
-        out = [fold("s", "Settings", False, bool(error or note or wifi_open))]
+        out = [fold("s", "Wi-Fi", False, bool(error or note or wifi_open))]
     if error:
         out.append('<p class="err">{}</p>'.format(esc(error)))
     elif note:
         out.append('<p class="ok">{}</p>'.format(esc(note)))
     out.append('<form method="post" action="/save">')
+    out.extend(net)
     if alone:
-        out.extend(net)
-        out.append(spot)
         out.append('<button type="submit">Save and connect</button>')
     else:
-        out.append(spot)
         out.append(
-            "<details{}><summary>Wi-Fi <span>{}</span></summary>".format(
-                " open" if wifi_open else "", esc(ssid)
-            )
-        )
-        out.extend(net)
-        out.append(
-            '</details><button type="submit">Save and restart</button>'
-            '<p class="hint">The display tries new settings before it saves'
-            " them, then restarts. That takes about half a minute.</p>"
+            '<button type="submit">Save and restart</button>'
+            '<p class="hint">The display tries the new network before it saves'
+            " it, then restarts. That takes about half a minute.</p>"
         )
     out.append("</form></section>" if alone else "</form></details>")
     return "".join(out)
 
 
 def setup_page():
-    """The page of setup mode: only the settings form."""
+    """The page of setup mode: only the Wi-Fi form."""
     return "".join((page_top("Flight Tracker setup"), settings_form(), "</body></html>"))
 
 
 def same_settings(values):
-    """True if a submitted form asks for what is already in use."""
-    if values["ssid"] != WIFI_SSID or values["password"] != WIFI_PASSWORD:
-        return False
-    if abs(values["radius"] - RADIUS_KM) > 0.05:
-        return False
-    if values["lat"] is None:  # an address that still has to be looked up
-        return False
-    return abs(values["lat"] - HOME_LAT) < 0.0001 and abs(values["lon"] - HOME_LON) < 0.0001
+    """True if a submitted form asks for the Wi-Fi already in use."""
+    return values["ssid"] == WIFI_SSID and values["password"] == WIFI_PASSWORD
 
 
 def trying_page(ssid):
@@ -3805,9 +4532,10 @@ def trying_page(ssid):
             '<section class="card">'
             "<p>Trying the new settings on <b>{}</b>.</p>".format(esc(ssid)),
             "<p><b>Now look at the display.</b> Within a minute it shows either:</p>"
-            "<p><b>CONNECTED</b>, and then flights. You are finished and can"
-            " close this page.</p>"
-            "<p><b>COULD NOT JOIN</b>, or <b>ADDRESS NOT FOUND</b>. Reopen this"
+            "<p><b>CONNECTED</b>. The first time, it then shows a square code:"
+            " point your phone's camera at it to tell the display where it is."
+            " After that it shows flights.</p>"
+            "<p><b>COULD NOT JOIN</b>. Reopen this"
             " page: it says what to correct. If this phone was on the {} Wi-Fi,"
             " join that again first.</p>"
             "</section></body></html>".format(esc(AP_SSID)),
@@ -4057,16 +4785,29 @@ def start_web():
         )
         return PageResponse(request, page, content_type=html, headers=no_cache)
 
+    @server.route("/home", POST)
+    def home_choice(request):  # pylint: disable=unused-variable
+        # Answered first, like /display: an address has to be looked up
+        # online, which web_tick() does once this is sent.
+        web["home"] = parse_form(request.body)
+        page = "".join(
+            (
+                page_top(),
+                "<script>setTimeout(function(){location.href='/'},8000)</script>",
+                '<section class="card"><p>Setting home. Look at the display: it says'
+                " where it found the address. This page goes back by itself in a"
+                " few seconds.</p></section></body></html>",
+            )
+        )
+        return PageResponse(request, page, content_type=html, headers=no_cache)
+
     @server.route("/save", POST)
     def save(request):  # pylint: disable=unused-variable
         setup["deadline"] = time.monotonic() + SETUP_IDLE_IN_USE
         fields = parse_form(request.body)
         values, error = read_form(fields)
-        setup["last"] = {  # empty boxes become None, which the form fills in
-            "ssid": fields.get("other", "").strip() or fields.get("ssid") or None,
-            "location": fields.get("location") or None,
-            "radius": fields.get("radius") or None,
-        }
+        # an empty box becomes None, which the form fills in
+        setup["last"] = {"ssid": fields.get("other", "").strip() or fields.get("ssid") or None}
         setup["error"] = error
         setup["error_at"] = time.monotonic()
         if values is None:
@@ -4112,6 +4853,9 @@ def web_tick():
     if web["display"] and not setup["active"]:
         fields, web["display"] = web["display"], None
         apply_display(fields)
+    if web["home"] and not setup["active"]:
+        fields, web["home"] = web["home"], None
+        apply_home(fields)
     if setup["pending"]:
         values, setup["pending"] = setup["pending"], None
         time.sleep(1)  # let the "trying" page reach the phone first
@@ -4123,6 +4867,20 @@ def web_tick():
         try_join(values)
 
 
+def panel_tap():
+    """A button was pressed. True if that press was only for the panel: it
+    was off for the night and is lit again, or it showed the space station
+    and goes back to the view."""
+    if is_dark():
+        wake()
+        return True
+    wake()  # it was lit already: not dark again while someone is there
+    if station_up():
+        iss["skip"] = iss["next"]["start"]
+        return True
+    return False
+
+
 def show_address():
     """Put the display's address on the panel for a while, as a QR code and
     as text, so a phone on the same Wi-Fi can open its page. A second press of
@@ -4130,6 +4888,7 @@ def show_address():
     if not wifi.radio.connected or wifi.radio.ipv4_address is None:
         return
     address = str(wifi.radio.ipv4_address)
+    curtain(lift=True)
     was_view = view_up  # one of the views is on the panel
     before = [(lbl.text, lbl.color) for lbl in status_lines]
     start = time.monotonic()
@@ -4255,9 +5014,8 @@ def setup_failed(error, lines):
 
 
 def try_join(values):
-    """Join the network just entered and, if an address was given, look it up.
-    If all of that works, save everything and restart; if not, save nothing
-    and say why on the panel and on the page."""
+    """Join the network just entered. If that works, save it and restart; if
+    not, save nothing and say why on the panel and on the page."""
     problem = ""
     if (
         setup["lan"]
@@ -4293,59 +5051,18 @@ def try_join(values):
             ),
         )
         return
-    # Remember it, so the password need not be retyped if the address fails.
     setup["wifi_ok"] = (values["ssid"], values["password"])
-
-    place = None
-    if values["lat"] is None:  # an address was typed: find where it is
-        print("setup: looking up the address")
-        show("WIFI IS OK", "FINDING ADDRESS", "PLEASE WAIT", GREEN)
-        error = (
-            "Your Wi-Fi works, but the address was not found. Check it, or"
-            " enter latitude and longitude instead."
-        )
-        try:
-            place = find_address(values["address"])
-        except Exception as err:  # pylint: disable=broad-except
-            print("setup: address lookup failed:", repr(err))
-            error = (
-                "Your Wi-Fi works, but the address lookup service did not"
-                " answer. Try again, or enter latitude and longitude instead."
-            )
-        if place is None:
-            setup_failed(
-                error + " You can leave the Wi-Fi password empty this time.",
-                (
-                    ("WIFI IS OK BUT", GREEN),
-                    ("ADDRESS NOT", RED),
-                    ("FOUND. CHECK IT", RED),
-                    ("AND TRY AGAIN", TEXT_COLOUR),
-                ),
-            )
-            return
-        values["lat"], values["lon"] = place[0], place[1]
-
-    # chosen with the UP button or on the page; False and 0 are choices too
-    for key in ("view", "airport", "cycle", "auto", "sf", "sp", "c1", "c2", "c3", "tz", "as", "pg", "trips", "ta"):
-        if saved.get(key) is not None:
-            values[key] = saved[key]
-    store_saved(values)
-    print("setup: joined, settings saved, restarting")
-    if place:
-        # Show where the address turned out to be, as a check on the lookup.
-        show_lines(
-            (
-                ("CONNECTED", GREEN),
-                ("LOCATION SET TO", TEXT_COLOUR),
-                (place[2], FIGURE_COLOUR),
-                (place[3], FIGURE_COLOUR),
-                ("RESTARTING", TEXT_COLOUR),
-            )
-        )
-        time.sleep(8)
-    else:
-        show("CONNECTED", "SETTINGS SAVED", "RESTARTING", GREEN)
-        time.sleep(4)
+    # Everything else that was saved stays as it is: home, the view and the
+    # choices made on the page.
+    keep = dict(saved)
+    keep["ssid"], keep["password"] = values["ssid"], values["password"]
+    for key in ("trips", "address"):  # load_saved() refuses more than 1000 bytes
+        if len(json.dumps(keep)) > 980:
+            keep.pop(key, None)
+    store_saved(keep)
+    print("setup: joined, Wi-Fi saved, restarting")
+    show("CONNECTED", "WIFI SAVED", "RESTARTING", GREEN)
+    time.sleep(4)
     restart()
 
 
@@ -4382,6 +5099,7 @@ def setup_poll(server):
 
 def setup_mode(reason):
     """Run setup mode. Never returns: it ends by restarting the program."""
+    curtain(lift=True)
     try:
         server = setup_start(reason)
     except Exception as err:  # pylint: disable=broad-except
@@ -4410,8 +5128,12 @@ def save_choices():
     saved["sp"] = STEP_PLANE
     saved["tz"] = TIME_ZONE
     saved["as"] = AIRSPEED
+    saved["ag"] = AGL
     saved["pg"] = DETAILS_SHOWN
     saved["ta"] = TRIP_AUTO
+    for key, value in (("lo", LOWEST), ("hi", HIGHEST), ("kd", KINDS), ("nt", NIGHT),
+                       ("n1", NIGHT_FROM), ("n2", NIGHT_TO), ("is", STATION)):  # fmt: skip
+        saved[key] = value
     if TRIPS_TEXT:
         saved["trips"] = TRIPS_TEXT
     else:
@@ -4453,9 +5175,11 @@ def apply_display(fields):
     New colours, and those "Reset to defaults" gives, are put on the panel
     at once (see use_colours())."""
     global AIRPORT, airport_poll, CYCLE, AUTO_MINUTES, STEP_FLAG, STEP_PLANE
-    global view_since, poll_wanted, TIME_ZONE, clock_due, AIRSPEED, DETAILS_SHOWN
+    global view_since, poll_wanted, home_poll, TIME_ZONE, clock_due, AIRSPEED, DETAILS_SHOWN, AGL
     global TRIPS_TEXT, TRIP_AUTO, view
+    global LOWEST, HIGHEST, KINDS, NIGHT, NIGHT_FROM, NIGHT_TO, STATION
     web["note"] = ""
+    wake(60)  # someone is at the page: let them see what they change
     go = None  # a view to change to, whatever the form says
     if fields.get("ta") in ("0", "1"):
         TRIP_AUTO = fields["ta"] == "1"
@@ -4506,10 +5230,13 @@ def apply_display(fields):
                 web["note"] = "The time zone could not be looked up just now. Please try again."
     if fields.get("reset") == "1":
         # Forget the saved ones: what is left is settings.toml or the default.
-        for key in ("cycle", "auto", "sf", "sp", "c1", "c2", "c3", "as", "pg"):
+        for key in ("cycle", "auto", "sf", "sp", "c1", "c2", "c3", "as", "pg", "ag",
+                    "lo", "hi", "kd", "nt", "n1", "n2", "is"):  # fmt: skip
             saved.pop(key, None)
+        LOWEST, HIGHEST, KINDS, NIGHT, NIGHT_FROM, NIGHT_TO, STATION = extra_choices()
         CYCLE, AUTO_MINUTES, STEP_FLAG, STEP_PLANE = view_choices()
         AIRSPEED = airspeed_choice()
+        AGL = agl_choice()
         DETAILS_SHOWN = details_choice()
         print("choices and colours back to their defaults")
     cycle = fields.get("cycle")
@@ -4519,11 +5246,39 @@ def apply_display(fields):
         # On: the winds are fetched before the next poll, so airspeeds appear
         # within half a minute. Off: the next drawing is back to ground speed.
         AIRSPEED = fields["as"] == "1"
+    if fields.get("ag") in ("0", "1") and AGL != (fields["ag"] == "1"):
+        AGL = fields["ag"] == "1"
+        poll_wanted = True  # the heights above the ground come with a poll
     AUTO_MINUTES = whole_choice(fields.get("auto"), AUTO_CHOICES, AUTO_MINUTES)
     STEP_FLAG = whole_choice(fields.get("sf"), STEP_CHOICES, STEP_FLAG)
     STEP_PLANE = whole_choice(fields.get("sp"), STEP_CHOICES, STEP_PLANE)
     # Shown from the next drawing on, which redraw() below does at once.
-    DETAILS_SHOWN = whole_choice(fields.get("pg"), range(32), DETAILS_SHOWN)
+    DETAILS_SHOWN = whole_choice(fields.get("pg"), range(64), DETAILS_SHOWN)
+    was = (LOWEST, HIGHEST, KINDS)
+    low = whole_choice(fields.get("lo"), HEIGHT_CHOICES, LOWEST)
+    high = whole_choice(fields.get("hi"), HEIGHT_CHOICES, HIGHEST)
+    if low and high and low >= high:
+        web["note"] = "Nothing can be above {:d} and below {:d} feet. The heights were not changed.".format(low, high)
+    else:
+        LOWEST, HIGHEST = low, high
+    if fields.get("kd") == "0":
+        web["note"] = "Choose at least one kind of aircraft."
+    KINDS = whole_choice(fields.get("kd"), range(1, 16), KINDS)
+    if was != (LOWEST, HIGHEST, KINDS) and home_poll is not None:
+        # The last poll was made with the old filters, so ask again as soon as
+        # OpenSky may be asked. What the old ones let through is sorted again
+        # at once, so that a plane just filtered out does not stay up.
+        left = [p for p in home_poll[1]
+                if around.wanted(p, kinds.get(p["icao24"]), LOWEST, HIGHEST, KINDS)]  # fmt: skip
+        same = left and left[0] is home_poll[1][0]
+        home_poll = (home_poll[0], left, home_poll[2] if same else None)
+        poll_wanted = True
+    if fields.get("nt") in ("0", "1"):
+        NIGHT = fields["nt"] == "1"
+    NIGHT_FROM = whole_choice(fields.get("n1"), range(24), NIGHT_FROM)
+    NIGHT_TO = whole_choice(fields.get("n2"), range(24), NIGHT_TO)
+    if fields.get("is") in ("0", "1"):
+        STATION = fields["is"] == "1"
     colours = colour_names(fields, chosen_colours())
     if colours != chosen_colours():
         for (key, _, _), name in zip(COLOUR_ROLES, colours):
@@ -4563,6 +5318,123 @@ def apply_display(fields):
     web["seq"] += 1  # the page watches this to learn that its change is done
 
 
+def apply_home(fields):
+    """Act on the "Home" card of the display's page: a new home, or a new
+    search distance. An address is looked up online first. Nothing restarts:
+    what was fetched for the old place is thrown away, and the next poll,
+    which is asked for at once, is of the new one."""
+    global HOME_LAT, HOME_LON, RADIUS_KM, HOME_ADDRESS, HOME_SET
+    global home_poll, poll_wanted, clock_due, kinds_due
+    web["note"] = ""
+    wake(60)  # someone is at the page: let them see what they change
+    place, why = read_place(fields)
+    lines = None
+    if place is None:
+        web["note"] = why
+    else:
+        lat, lon, address, radius = place
+        if lat is None:  # an address: find where it is
+            show("FINDING ADDRESS", "PLEASE WAIT", "")
+            try:
+                found = find_address(address)
+                if found is None:
+                    web["note"] = (
+                        "That address was not found. Check it, or enter latitude"
+                        " and longitude instead."
+                    )
+                else:
+                    lat, lon = found[0], found[1]
+                    lines = (found[2], found[3])  # the town it found, as a check
+            except Exception as err:  # pylint: disable=broad-except
+                print("address lookup failed:", repr(err))
+                web["note"] = (
+                    "The address lookup service did not answer. Try again, or"
+                    " enter latitude and longitude instead."
+                )
+        if lat is not None:
+            HOME_LAT, HOME_LON, RADIUS_KM, HOME_ADDRESS, HOME_SET = lat, lon, radius, address, True
+            saved["lat"], saved["lon"], saved["radius"], saved["address"] = lat, lon, radius, address
+            if not save_choices():
+                saved["address"] = ""  # the long part; the position is what counts
+                if not save_choices():
+                    web["note"] = (
+                        "Home is set, but the display could not save it and will"
+                        " forget it when it restarts."
+                    )
+            # What was fetched for the old place no longer holds.
+            home_poll, kinds_due = None, 0
+            turn["icao"] = None
+            weather["due"], weather["now"] = 0, None
+            iss["search"], iss["next"], iss["again"] = None, None, 0
+            if not TIME_ZONE:  # the clock goes by home's time zone
+                clock_due = 0
+            poll_wanted = True
+            print("home set, looking", radius, "km around it")
+            if lines is None:
+                lines = ("{:.4f}".format(lat), "{:.4f}".format(lon))
+            show_lines(
+                (
+                    ("HOME SET TO", GREEN),
+                    (lines[0], FIGURE_COLOUR),
+                    (lines[1], FIGURE_COLOUR),
+                )
+            )
+    web["seq"] += 1  # the page watches this to learn that its change is done
+    if lines is not None:
+        for _ in range(40):  # leave it up long enough to read
+            feed()
+            time.sleep(0.1)
+    elif view_up:
+        redraw()
+    else:
+        poll_wanted = True  # the lookup's message is on the panel: draw over it
+
+
+def home_wait():
+    """The display is on the Wi-Fi but has not been told where it is: show
+    how to open its page, where the "Home" card asks for it. Returns once
+    that is done, and also after a minute or when the Wi-Fi is lost, so that
+    the main loop can look after the connection."""
+    address = str(wifi.radio.ipv4_address)
+    curtain(lift=True)
+    web["now"] = "Waiting to be told where home is"
+    start = time.monotonic()
+    shown = None
+    while not HOME_SET and time.monotonic() - start < 60 and wifi.radio.connected:
+        feed()
+        web_tick()
+        if read_buttons()[0]:
+            setup_mode("UP button held")
+        elapsed = time.monotonic() - start
+        want = "qr" if elapsed % (QR_SECONDS + TEXT_SECONDS) < QR_SECONDS else "text"
+        if want != shown:
+            shown = want
+            if want == "text" or not show_qr(
+                "http://{}/".format(address),
+                (("SCAN TO", HEAD_COLOUR), ("SET", TEXT_COLOUR), ("HOME", TEXT_COLOUR)),
+            ):
+                show_lines(
+                    (
+                        ("SET HOME: OPEN", HEAD_COLOUR),
+                        (LOCAL_NAME.upper(), FIGURE_COLOUR),
+                        (".LOCAL", FIGURE_COLOUR),
+                        ("OR:", TEXT_COLOUR),
+                        (address, FIGURE_COLOUR),
+                    )
+                )
+        time.sleep(0.05)
+
+
+def trial_passed():
+    """A new version got as far as it can: it works. From here on the
+    starter no longer watches over it (see updater.py)."""
+    global on_trial
+    if on_trial:
+        on_trial = False
+        if updater.confirm():
+            print("update: version", SOFTWARE, "works; the old one is thrown away")
+
+
 def pause(seconds):
     """Like time.sleep(), but the web page keeps answering, the animated view
     keeps moving and the buttons are watched: a tap of UP changes the view,
@@ -4574,10 +5446,14 @@ def pause(seconds):
         up_held, down_pressed, up_tapped = read_buttons()
         if up_held:
             setup_mode("UP button held")
+        if (down_pressed or up_tapped) and panel_tap():
+            down_pressed = up_tapped = False
         if down_pressed:
             show_address()
         if up_tapped:
             next_view()
+        station_think()
+        curtain()
         moving = animate()
         remaining = end - time.monotonic()
         if remaining <= 0:
@@ -4602,6 +5478,8 @@ def wait_showing(seconds, asked):
         if not board_view.group.hidden:
             board_view.set_clock(clock_text())  # the minute may have changed
         trip_step()  # the trip view, if it is up, moves on
+        if not quiet_view.group.hidden and quiet_clock():
+            quiet_view.tick()
         if turn_over(time.monotonic()):
             next_aircraft()  # this also puts up the first page of its bottom line
             i = 1
@@ -4619,7 +5497,7 @@ def wait_showing(seconds, asked):
 
 def track_flights():
     """Normal operation: find the aircraft in range, show them, wait, repeat."""
-    global poll_wanted, view, view_since, on_trial
+    global poll_wanted, view, view_since
     # The first screen names the version: after an update it shows at a
     # glance that the new one is running.
     show("FLIGHT TRACKER", "VERSION {}".format(SOFTWARE) if SOFTWARE else "STARTING", "WIFI...")
@@ -4657,6 +5535,13 @@ def track_flights():
             announce_name()
         except Exception as err:  # pylint: disable=broad-except
             print("web page not started:", repr(err))
+
+        if not HOME_SET:
+            # Nothing to look for until the display knows where it is. Being
+            # online with its page up is as far as a new version gets here.
+            trial_passed()
+            home_wait()
+            continue
 
         # "Change view by itself": done here, just before the poll, so that
         # the poll fetches what the new view needs (the airport view asks
@@ -4700,8 +5585,8 @@ def track_flights():
             wait_showing(POLL_SECONDS, asked)
             continue
 
-        if view in AIRPORT_VIEWS or view == TRIP_VIEW:
-            clock_check()  # these views show times of day
+        clock_check()  # for every time of day shown, and for the night
+        station_check()
         if AIRSPEED:
             if view in AIRPORT_VIEWS:
                 winds_check(AIRPORT["lat"], AIRPORT["lon"])
@@ -4716,6 +5601,8 @@ def track_flights():
                 flights = airport_traffic()
             else:
                 planes = aircraft_in_range()
+                if not planes and view != RADAR_VIEW:
+                    weather_check()  # for the quiet-sky screen
             failures = 0
         except RateLimited as err:
             try:
@@ -4735,12 +5622,7 @@ def track_flights():
             pause(10)
             continue
 
-        if on_trial:
-            # A new version got as far as fetching aircraft: it works. From
-            # here on the starter no longer watches over it (see updater.py).
-            on_trial = False
-            if updater.confirm():
-                print("update: version", SOFTWARE, "works; the old one is thrown away")
+        trial_passed()  # it got as far as fetching aircraft
 
         if view == TRIP_VIEW:
             draw_trip()
@@ -4769,7 +5651,10 @@ def track_flights():
         draw_view(planes, info)
         if not planes:
             print("no aircraft in range")
-            web["now"] = "No aircraft within {} km".format(radius_text())
+            web["now"] = "No aircraft {}within {} km".format(
+                "of the chosen kind " if LOWEST or HIGHEST or KINDS != around.ALL_KINDS else "",
+                radius_text(),
+            )
         else:
             plane, info = planes[turn["index"]], turn["info"]  # the one on the panel
             log = "{} {} {:.1f}mi {} | {}".format(
