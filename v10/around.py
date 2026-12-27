@@ -116,6 +116,26 @@ BUSINESS = ("EJA", "LXJ", "WUP", "VJT", "JTL", "XOJ", "CNS", "TWY", "EJM", "GAJ"
 MILITARY = ("RCH", "CNV", "PAT", "SAM")
 
 
+# The type codes of helicopters (the short code each aircraft type has: an
+# R44, a Bell 407, a Black Hawk). Not every one there is, but the ones that
+# fly about most.
+HELICOPTER_TYPES = (
+    "R22", "R44", "R66", "B06", "B06T", "B47G", "B105", "B212", "B214", "B222", "B230",
+    "B407", "B412", "B427", "B429", "B430", "B505", "B525", "A109", "A119", "A129", "A139",
+    "A149", "A169", "A189", "AS32", "AS3B", "AS50", "AS55", "AS65", "EC20", "EC25", "EC30",
+    "EC35", "EC45", "EC55", "EC75", "H160", "H500", "MD52", "MD60", "EXPL", "S61", "S64",
+    "S70", "S76", "S92", "H60", "H47", "H53", "H64", "UH1", "UH1Y", "H1", "H46", "EN28",
+    "EN48", "BK17", "G2CA", "H269", "HU30", "KMAX", "LAMA", "ALO2", "ALO3", "GAZL", "PUMA",
+    "TIGR", "NH90", "LYNX", "MI8", "KA32", "S58T", "B204", "B205", "S300", "S434",
+)  # fmt: skip
+
+
+def is_helicopter(type_code, category=None):
+    """True if an aircraft is a helicopter: it says so itself (`category`
+    "A7"), or its type is one of HELICOPTER_TYPES."""
+    return category == "A7" or (type_code or "").upper() in HELICOPTER_TYPES
+
+
 def kind(callsign, category=None):
     """Which kind an aircraft is. `category` is what it says about itself, if
     that is known: "A7" is a helicopter, "A1" a light aircraft and "A2" a

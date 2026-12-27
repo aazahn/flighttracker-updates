@@ -29,6 +29,16 @@ PLANE = (
     "....####.....",
     ".....###.....",
 )
+# A helicopter, for aircraft that are one. Its top row is the rotor, which is
+# drawn long and short in turn so that it seems to spin.
+HELICOPTER = (
+    ".###########.",
+    "......#......",
+    "#...#####....",
+    "###########..",
+    "#...######...",
+    "...########..",
+)
 CLOUD = (
     "..###..",
     ".#####.",
@@ -42,7 +52,7 @@ CLOUDS = ((5, 0, 2), (5, 37, 9), (10, 20, 5))
 
 # Which pages of the rotating line are shown: the same bits as code.py's
 # DETAILS_SHOWN (trip progress, 16, comes ready-made from code.py).
-SHOW_AIRLINE, SHOW_AIRCRAFT, SHOW_ALTITUDE, SHOW_SPEED = 1, 2, 4, 8
+SHOW_AIRLINE, SHOW_AIRCRAFT, SHOW_ALTITUDE, SHOW_SPEED, SHOW_AGE = 1, 2, 4, 8, 32
 
 
 class Motion:
@@ -79,13 +89,16 @@ class Motion:
 
         # Aircraft: three poses side by side in one bitmap. Nose-up and
         # nose-down are the level drawing sheared by one row every 4 columns.
-        sheet = displayio.Bitmap(TILE_W * 3, TILE_H, 2)
-        for y, row in enumerate(PLANE):
-            for x, ch in enumerate(row):
-                if ch == "#":
-                    sheet[LEVEL * TILE_W + x, y + 3] = 1
-                    sheet[NOSE_UP * TILE_W + x, y + 3 - x // 4] = 1
-                    sheet[NOSE_DOWN * TILE_W + x, y + x // 4] = 1
+        # After them the helicopter, in the same three poses, twice: with
+        # its rotor long (tiles 3 to 5) and short (6 to 8).
+        sheet = displayio.Bitmap(TILE_W * 9, TILE_H, 2)
+        for first, drawing, rotor in ((0, PLANE, 0), (3, HELICOPTER, 0), (6, HELICOPTER, 3)):
+            for y, row in enumerate(drawing):
+                for x, ch in enumerate(row):
+                    if ch == "#" and (y or rotor <= x < TILE_W - rotor):
+                        sheet[(first + LEVEL) * TILE_W + x, y + 3] = 1
+                        sheet[(first + NOSE_UP) * TILE_W + x, y + 3 - x // 4] = 1
+                        sheet[(first + NOSE_DOWN) * TILE_W + x, y + x // 4] = 1
         self.plane_palette = displayio.Palette(2)
         self.plane_palette[1] = c["WHITE"]
         self.plane = displayio.TileGrid(
@@ -110,6 +123,7 @@ class Motion:
         self.group.append(self.bar.group)
 
         self.phase = "CRUISE"
+        self.helicopter = False
         self.pages = []
         self.page = -1
         self.page_time = 0
@@ -169,23 +183,26 @@ class Motion:
             self.phase = phase
             self.start = now  # begin the new animation from its first frame
         self.plane_palette[1] = tint
+        self.helicopter = bool(info.get("heli"))
 
         name = plane["callsign"] or plane["icao24"].upper()
         self._row(self.call, self.route, name, c["AMBER"], info["route"], c["WHITE"])
 
-        alt = "" if plane["alt_ft"] is None else "{}ft".format(plane["alt_ft"])
+        alt, alt_colour = self.ui.height(plane)  # above sea level, or above the ground
         speed, speed_colour = self.ui.speed(plane)  # over the ground, or through the air
         where = "{:.1f}mi {}".format(plane["dist_mi"], self.ui.compass(plane["bearing"]))
         airline = info["airline"] or info["owner"]
         self.pages = []
         if shown & SHOW_ALTITUDE:
-            self.pages.append((phase, phase_colour, alt, c["GREEN"]))
+            self.pages.append((phase, phase_colour, alt, alt_colour))
         if shown & SHOW_SPEED:
             self.pages.append((speed, speed_colour, where, c["CYAN"]))
         if airline and shown & SHOW_AIRLINE:
             self.pages.append((airline[:16], c["PINK"], "", c["WHITE"]))
         if info["aircraft"] and shown & SHOW_AIRCRAFT:
             self.pages.append((info["aircraft"], c["BLUE"], "", c["WHITE"]))
+        if info.get("age") and shown & SHOW_AGE:
+            self.pages.append((info["age"], c["BLUE"], "", c["WHITE"]))
         self.pages.extend(trip)
         if self.page < 0 or self.page >= len(self.pages):
             self.page = 0
@@ -207,7 +224,11 @@ class Motion:
         phase = self.phase
         on_runway = phase in ("TAKEOFF", "LANDING")
         t = ((now - self.start) % CYCLE_SECONDS) / CYCLE_SECONDS  # 0..1 through a pass
-        if phase == "TAKEOFF":
+        if self.helicopter and on_runway:
+            # It needs no run: straight up from the ground, or down onto it.
+            x, pose = 25, LEVEL
+            y = 8 - t * 8 if phase == "TAKEOFF" else t * 8
+        elif phase == "TAKEOFF":
             x = -TILE_W + t * (WIDTH + TILE_W)
             if t < 0.35:  # rolling
                 y, pose = 8, LEVEL
@@ -224,6 +245,8 @@ class Motion:
             y = 4 + (1 if int(now) % 4 == 0 else 0)  # a gentle bob
             pose = NOSE_UP if phase == "CLIMB" else NOSE_DOWN if phase == "DESCENT" else LEVEL
         self._move(self.plane, int(x), int(y + 0.5))
+        if self.helicopter:
+            pose += 3 if int(now * 8) % 2 else 6  # the rotor, long and short in turn
         if self.plane[0] != pose:
             self.plane[0] = pose
 
@@ -239,8 +262,8 @@ class Motion:
 
         if self.runway.hidden == on_runway:
             self.runway.hidden = not on_runway
-        if on_runway:
-            self._move(self.runway, -(int(now * 20) % 8), GROUND_ROW)
+        if on_runway:  # under a helicopter the ground stays put
+            self._move(self.runway, 0 if self.helicopter else -(int(now * 20) % 8), GROUND_ROW)
 
     @staticmethod
     def _move(grid, x, y):

@@ -1,13 +1,13 @@
 {
- "version": 9,
- "folder": "v9",
+ "version": 10,
+ "folder": "v10",
  "needs": 1,
- "notes": "The Home card has a new link, Use this phone's location: tap it while you are at home and the display's page fills in where you are, so you don't need to type an address.",
+ "notes": "The display now looks for new versions every six hours instead of once a day. Install always installs the newest version, and there is a Check again button next to it.",
  "date": "2026-12-26",
  "files": {
   "code.py": [
-   229977,
-   "9389c9dd09ea6135af12a7256bf11774419f98d9549cc9b9acfa4573575485a6"
+   230636,
+   "dd3e8c9d38498c63146af8805f979e51f6e1906477d2f5577212a47ed3ce1863"
   ],
   "updater.py": [
    11339,
@@ -54,8 +54,8 @@
    "57a4e27a91ae361eab2ceb8af5b80cf421eaa45a20e397da2fbdde320786cd4d"
   ],
   "www/page.js": [
-   26881,
-   "bb7ffc18e9051e2fdb4020a68f88323a830f156e0866e877cf6fad0d759af953"
+   27289,
+   "4ed274ab339e37508592b807a542f432533e0b226391e168fc8592fa781ed68e"
   ],
   "www/page.css": [
    6640,
@@ -70,5 +70,5 @@
    "1aef78fe89b29c041a5dadb9dbb4d8291c98b1d60659a9d2fffd6d6558b95199"
   ]
  },
- "sig": "0ca4d479ba9a18e0fea0f2423918a7e806896bce039b6869d92fc816221edf2d"
+ "sig": "846b07f4166e5fce671d9f0c63e4e5dd87b8b772abe9d76b380d77176d66c298"
 }
