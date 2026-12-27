@@ -9,7 +9,8 @@
 #
 # code.py makes one Trip, adds trip.group to the display, gives it a "card"
 # (the texts, from trips.card()) with update(), and calls tick() every few
-# seconds so that row 4 takes its turns.
+# seconds so that row 4 takes its turns. recolour() follows a new choice of
+# the colours of the text.
 
 import displayio
 from adafruit_display_text import label
@@ -37,6 +38,19 @@ class Trip:
         self.group.append(self.bar.group)
         self.turns = [""]
         self.turn = 0
+
+    def recolour(self):
+        """Take the three colours chosen for the text from ui.colours again
+        ("AMBER", "WHITE" and "CYAN": see code.py), each part by the name it
+        was made with."""
+        c = self.ui.colours
+        self.name.color = c["AMBER"]
+        self.flight.color = c["CYAN"]
+        self.route.color = c["WHITE"]
+        self.legs.color = c["CYAN"]
+        self.mid.color = c["WHITE"]
+        self.last.color = c["CYAN"]
+        self.bar.colours(c["GREY"], c["CYAN"], c["AMBER"])
 
     def _right(self, lbl, text):
         lbl.x = WIDTH - self.ui.text_px(text) + (1 if text else 0)

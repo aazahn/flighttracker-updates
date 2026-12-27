@@ -39,6 +39,31 @@ def along(start, end, here):
     return done / max(done + to_go, 1.0), to_go, whole
 
 
+def bearing(a, b):
+    """The compass direction from `a` to `b`, in degrees clockwise from north."""
+    lat1, lat2 = math.radians(a[0]), math.radians(b[0])
+    turn = math.radians(b[1] - a[1])
+    east = math.sin(turn) * math.cos(lat2)
+    north = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(turn)
+    return math.degrees(math.atan2(east, north)) % 360
+
+
+def heads_for(start, end, here, track):
+    """Which way an aircraft at `here`, flying toward `track` degrees, is
+    going between two airports: True from `start` to `end`, False the other
+    way, None if that cannot be told. It cannot be told without a track,
+    within 40 miles of either airport (aircraft turn every way there to line
+    up with a runway), or when the aircraft is flying across the line
+    between the two rather than along it."""
+    if track is None or miles(start, here) < 40 or miles(here, end) < 40:
+        return None
+    to_end = abs((track - bearing(here, end) + 180) % 360 - 180)
+    to_start = abs((track - bearing(here, start) + 180) % 360 - 180)
+    if abs(to_end - to_start) < 60:
+        return None
+    return to_end < to_start
+
+
 def minutes_left(to_go, speed_mph):
     """About how many minutes until an aircraft with `to_go` miles left
     lands, at its speed over the ground now. The last part is flown slower

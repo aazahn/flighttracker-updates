@@ -5,7 +5,8 @@
 #     bright marker, three pixels tall, where the aircraft is
 #
 # Bar(...) makes one; add bar.group to the display. show() draws it at a
-# place and width of the caller's choosing, hide() takes it off again.
+# place and width of the caller's choosing, hide() takes it off again, and
+# colours() gives it new colours.
 
 import displayio
 
@@ -18,14 +19,20 @@ class Bar:
         """`width` is the widest the bar will ever be drawn."""
         self.width = width
         self.bitmap = displayio.Bitmap(width, HEIGHT, 4)
-        palette = displayio.Palette(4)
-        palette[0] = 0x000000
-        palette.make_transparent(0)
-        palette[TRACK], palette[DONE], palette[MARK] = track_colour, done_colour, mark_colour
+        self.palette = displayio.Palette(4)
+        self.palette[0] = 0x000000
+        self.palette.make_transparent(0)
+        self.colours(track_colour, done_colour, mark_colour)
         self.group = displayio.Group()
-        self.group.append(displayio.TileGrid(self.bitmap, pixel_shader=palette))
+        self.group.append(displayio.TileGrid(self.bitmap, pixel_shader=self.palette))
         self.group.hidden = True
         self.drawn = None  # (width, marker column) as last drawn
+
+    def colours(self, track_colour, done_colour, mark_colour):
+        """The dim line, the part flown and the marker in new colours. Shown
+        at once, wherever the bar is drawn."""
+        palette = self.palette
+        palette[TRACK], palette[DONE], palette[MARK] = track_colour, done_colour, mark_colour
 
     def show(self, x, y, width, part):
         """Draw the bar `width` pixels wide with its top left at (x, y).

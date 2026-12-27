@@ -266,7 +266,7 @@
     if (document.hidden) return;
     fetch("/sky.json", { cache: "no-store" })
       .then(function (r) { return r.json(); })
-      .then(function (d) { sky = d; got = Date.now(); misses = 0; sync(); show(); watch(); software(); tripList(); })
+      .then(function (d) { sky = d; got = Date.now(); misses = 0; sync(); show(); watch(); software(); tripList(); more(); home(); })
       .catch(function () { misses++; status(); });
   }
 
@@ -309,6 +309,7 @@
       if ($("sf") && sky.sf) $("sf").value = sky.sf;
       if ($("sp") && sky.sp) $("sp").value = sky.sp;
       if ($("sd") && sky.as != null) $("sd").value = sky.as ? "1" : "0";
+      if ($("ah") && sky.ag != null) $("ah").value = sky.ag ? "1" : "0";
       if ($("pg")) ticks().forEach(function (b) { b.checked = sky.pg & b.value; });
       if (tz && sky.tz != null) { zone(sky.tz, sky.tz); tz.value = sky.tz; }
       return;
@@ -363,7 +364,7 @@
   // guess what a missing field means.
   function choices() {
     var out = "&cycle=" + ($("cy") && $("cy").checked ? 1 : 0);
-    ["au", "sf", "sp", "sd"].forEach(function (id) { if ($(id)) out += "&" + $(id).name + "=" + $(id).value; });
+    ["au", "sf", "sp", "sd", "ah"].forEach(function (id) { if ($(id)) out += "&" + $(id).name + "=" + $(id).value; });
     if ($("pg")) out += "&pg=" + ticks().reduce(function (n, b) { return b.checked ? n + +b.value : n; }, 0);
     return out;
   }
@@ -381,9 +382,8 @@
     });
   }
 
-  // ---- colors: new ones take effect when the display restarts by itself,
-  // after which seq starts from 0 again. So this asks every 3 s, through the
-  // restart, until it reports the colors sent and no restart waiting.
+  // ---- colors: the display puts new ones on the panel at once. This asks
+  // every 3 s until it reports the colors sent, for a minute at most.
   var cf = $("cf"), want = null, until = 0;
 
   function cols(c) { // read the swatches, or set them to c
@@ -396,16 +396,16 @@
 
   function watch() {
     if (!want || !sky.colours) return;
-    if (!sky.restart && sky.colours.join() === want.join()) {
+    if (sky.colours.join() === want.join()) {
       want = null;
       cols(sky.colours);
       say("Done.", "ok", "cs");
-    } else if (sky.restart) say("Saved. The display restarts with the new colors within a minute.", "ok", "cs");
+    }
   }
 
   function post(body, c) {
     say("One moment…", "hint", "cs");
-    toDisplay(body).then(function () { want = c; until = Date.now() + 36e4; load(); },
+    toDisplay(body).then(function () { want = c; until = Date.now() + 6e4; load(); },
       function () { say(NO_ANSWER, "err", "cs"); });
   }
 
@@ -417,7 +417,7 @@
     };
     $("rf").onsubmit = function (e) {
       e.preventDefault();
-      if (confirm("Put the colors and the choices under the views back as they came?")) {
+      if (confirm("Put the colors, the choices under the views, the planes to show, the night and the space station back as they came?")) {
         post("reset=1", this.getAttribute("data-d").split(" "));
       }
     };
@@ -529,6 +529,93 @@
       toDisplay("ta=" + (this.checked ? 1 : 0)).catch(function () {});
     };
     setInterval(function () { if (tcheck !== null) load(); }, 3000);
+  }
+
+  // ---- planes to show, night and space station: each change is sent as it
+  // is made, and the words under the card say when the display has done it.
+  var pf = $("pf"), nf = $("nf"), mwait = null, msay = "ps", mtries = 0;
+
+  function kindTicks() { return [].slice.call($("kd").elements); }
+
+  function more() {
+    if (!pf || sky.kd == null) return;
+    $("it").textContent = !sky.is ? "" : sky.iss || "No pass worth watching in the next two days, or still working it out.";
+    if (mwait !== null) {
+      if (sky.seq === mwait) return;
+      mwait = null;
+      if (sky.note) say(sky.note, "err", msay);
+      else say("Done.", "ok", msay);
+    }
+    kindTicks().forEach(function (b) { b.checked = sky.kd & b.value; });
+    ["lo", "hi", "n1", "n2"].forEach(function (id) { $(id).value = String(sky[id]); });
+    $("nt").checked = !!sky.nt;
+    $("is").checked = !!sky.is;
+  }
+
+  function moreSend(body, where) {
+    mwait = sky ? sky.seq : -1;
+    msay = where;
+    mtries = 0;
+    say("One moment…", "hint", where);
+    toDisplay(body).then(function () { setTimeout(load, 1200); }, function () {
+      mwait = null;
+      say(NO_ANSWER, "err", where);
+    });
+  }
+
+  if (pf && !window.DEMO) {
+    pf.onsubmit = nf.onsubmit = function (e) { e.preventDefault(); };
+    pf.addEventListener("change", function () {
+      moreSend("kd=" + kindTicks().reduce(function (n, b) { return b.checked ? n + +b.value : n; }, 0) +
+        "&lo=" + $("lo").value + "&hi=" + $("hi").value, "ps");
+    });
+    nf.addEventListener("change", function () {
+      moreSend("nt=" + ($("nt").checked ? 1 : 0) + "&n1=" + $("n1").value + "&n2=" + $("n2").value +
+        "&is=" + ($("is").checked ? 1 : 0), "ns");
+    });
+    setInterval(function () {
+      if (mwait === null) return;
+      if (++mtries < 8) return load();
+      mwait = null;
+      say(SLOW, "err", msay);
+    }, 3000);
+  }
+
+  // ---- the "Home" card: sent without leaving the page; the display looks
+  // an address up and answers through sky.json, like the cards above.
+  var hf = $("hf"), hwait = null, htries = 0;
+
+  function home() {
+    if (!hf || hwait === null || sky.seq === hwait) return;
+    hwait = null;
+    if (sky.note) return say(sky.note, "err", "hs");
+    $("l").value = sky.hm;
+    $("r").value = sky.hr;
+    say("Done. The display now looks " + sky.hr + " km around " + sky.hm + ".", "ok", "hs");
+    if ($("nh")) setTimeout(function () { location.reload(); }, 2500); // the first home: show the whole page
+  }
+
+  if (hf && !window.DEMO) {
+    hf.onsubmit = function (e) {
+      e.preventDefault();
+      hwait = sky ? sky.seq : -1;
+      htries = 0;
+      say("One moment: the display is looking it up…", "hint", "hs");
+      fetch("/home", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "location=" + encodeURIComponent($("l").value) + "&radius=" + encodeURIComponent($("r").value)
+      }).then(function () { setTimeout(load, 1500); }, function () {
+        hwait = null;
+        say(NO_ANSWER, "err", "hs");
+      });
+    };
+    setInterval(function () {
+      if (hwait === null) return;
+      if (++htries < 10) return load();
+      hwait = null;
+      say(SLOW, "err", "hs");
+    }, 3000);
   }
 
   // ---- cards that fold away: each phone remembers which it left open.
